@@ -1,6 +1,3 @@
-'use client';
-
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -21,7 +18,6 @@ import {
 import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 import StatusBadge from '@/components/StatusBadge';
-import { createClient } from '@/lib/supabase/client';
 import { BookCopyWithMaster, Sale } from '@/types';
 
 interface DashboardSummary {
@@ -49,8 +45,6 @@ interface ActivityRow {
   status: string;
 }
 
-const REFRESH_INTERVAL_MS = 15000;
-
 function formatDateTime(value: string): string {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) {
@@ -65,23 +59,19 @@ function MetricCard({
   hint,
   accent,
   icon: Icon,
-  loading,
 }: {
   label: string;
   value: string | number;
   hint: string;
   accent: string;
   icon: typeof Boxes;
-  loading: boolean;
 }) {
   return (
     <div className="rk-card p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#9f1027]">{label}</p>
-          <div className={`mt-3 text-3xl font-bold ${accent}`}>
-            {loading ? <span className="inline-block h-9 w-20 rounded-lg bg-[#f7d8dd] animate-pulse" /> : value}
-          </div>
+          <div className={`mt-3 text-3xl font-bold ${accent}`}>{value}</div>
           <p className="mt-2 text-sm text-[#6b7280]">{hint}</p>
         </div>
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#fff0f2] text-[#c8102e]">
@@ -92,66 +82,18 @@ function MetricCard({
   );
 }
 
-export default function DashboardPageClient() {
-  const supabase = createClient();
-  const [copies, setCopies] = useState<BookCopyWithMaster[]>([]);
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [error, setError] = useState('');
-
-  const load = useCallback(
-    async (options?: { quiet?: boolean }) => {
-      const quiet = options?.quiet ?? false;
-      if (quiet) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-      setError('');
-
-      const [copiesRes, salesRes] = await Promise.all([
-        supabase
-          .from('book_copies')
-          .select('*, books_master(*)')
-          .is('deleted_at', null)
-          .order('updated_at', { ascending: false })
-          .limit(1500),
-        supabase.from('sales').select('*').is('deleted_at', null).order('sold_at', { ascending: false }).limit(1500),
-      ]);
-
-      if (copiesRes.error || salesRes.error) {
-        setError(copiesRes.error?.message ?? salesRes.error?.message ?? 'Failed to load dashboard.');
-        setLoading(false);
-        setRefreshing(false);
-        return;
-      }
-
-      setCopies((copiesRes.data ?? []) as BookCopyWithMaster[]);
-      setSales((salesRes.data ?? []) as Sale[]);
-      setLastUpdated(new Date());
-      setLoading(false);
-      setRefreshing(false);
-    },
-    [supabase]
-  );
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      void load();
-    }, 0);
-    return () => window.clearTimeout(timeout);
-  }, [load]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      void load({ quiet: true });
-    }, REFRESH_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [load]);
-
-  const summary = useMemo<DashboardSummary>(() => {
+export default function DashboardPageClient({
+  copies,
+  sales,
+  error,
+  lastUpdated,
+}: {
+  copies: BookCopyWithMaster[];
+  sales: Sale[];
+  error?: string;
+  lastUpdated: string;
+}) {
+  const summary: DashboardSummary = (() => {
     const totalCopies = copies.length;
     const inStock = copies.filter((row) => row.status === 'in_stock').length;
     const checkedOut = copies.filter((row) => row.status === 'checked_out').length;
@@ -161,27 +103,27 @@ export default function DashboardPageClient() {
     const assignedShelves = copies.filter((row) => Boolean(row.location?.trim())).length;
     const stockRate = totalCopies > 0 ? Math.round((inStock / totalCopies) * 100) : 0;
     return { totalCopies, inStock, checkedOut, lost, totalTitles, totalSales, assignedShelves, stockRate };
-  }, [copies, sales]);
+  })();
 
-  const topCategories = useMemo(() => {
+  const topCategories = (() => {
     const map = new Map<string, number>();
     for (const row of copies) {
       const key = row.books_master?.category?.trim() || 'Uncategorised';
       map.set(key, (map.get(key) ?? 0) + 1);
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  }, [copies]);
+  })();
 
-  const topLocations = useMemo(() => {
+  const topLocations = (() => {
     const map = new Map<string, number>();
     for (const row of copies) {
       const key = row.location?.trim() || 'Unassigned';
       map.set(key, (map.get(key) ?? 0) + 1);
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  }, [copies]);
+  })();
 
-  const trend = useMemo<TrendPoint[]>(() => {
+  const trend: TrendPoint[] = (() => {
     const today = new Date();
     const buckets = Array.from({ length: 7 }, (_, index) => {
       const date = new Date(today);
@@ -205,9 +147,9 @@ export default function DashboardPageClient() {
     }
 
     return buckets.map(({ label, sales: count }) => ({ label, sales: count }));
-  }, [sales]);
+  })();
 
-  const activityFeed = useMemo<ActivityRow[]>(() => {
+  const activityFeed: ActivityRow[] = (() => {
     const inventoryActivity = copies.slice(0, 8).map((row) => ({
       id: `inventory-${row.id}`,
       type: 'inventory' as const,
@@ -229,10 +171,10 @@ export default function DashboardPageClient() {
     return [...inventoryActivity, ...salesActivity]
       .sort((left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime())
       .slice(0, 10);
-  }, [copies, sales]);
+  })();
 
-  const inventoryPreview = useMemo(() => copies.slice(0, 10), [copies]);
-  const maxTrendValue = useMemo(() => Math.max(1, ...trend.map((item) => item.sales)), [trend]);
+  const inventoryPreview = copies.slice(0, 10);
+  const maxTrendValue = Math.max(1, ...trend.map((item) => item.sales));
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
@@ -258,19 +200,16 @@ export default function DashboardPageClient() {
             <div className="grid gap-3 sm:grid-cols-2 lg:w-[340px]">
               <div className="rounded-2xl border border-[#f3c6cc] bg-white px-4 py-3 shadow-[0_12px_32px_rgba(200,16,46,0.08)]">
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9f1027]">Live refresh</p>
-                <p className="mt-2 text-sm text-[#374151]">
-                  {lastUpdated ? `Last update ${lastUpdated.toLocaleTimeString()}` : 'Waiting for first load'}
-                </p>
-                <p className="mt-1 text-xs text-[#6b7280]">Auto-refreshes every 15 seconds.</p>
+                <p className="mt-2 text-sm text-[#374151]">Last update {new Date(lastUpdated).toLocaleTimeString()}</p>
+                <p className="mt-1 text-xs text-[#6b7280]">Server-rendered for stable online access.</p>
               </div>
-              <button
-                onClick={() => void load({ quiet: true })}
-                disabled={loading || refreshing}
-                className="rk-button-primary inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold disabled:opacity-50"
+              <Link
+                href="/statistics"
+                className="rk-button-primary inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold"
               >
-                <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-                {refreshing ? 'Refreshing' : 'Refresh now'}
-              </button>
+                <RefreshCw size={16} />
+                Refresh now
+              </Link>
               <Link
                 href="/inventory"
                 className="rk-button-ghost inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold"
@@ -289,11 +228,9 @@ export default function DashboardPageClient() {
           </div>
         </section>
 
-        {error && (
-          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </div>
-        )}
+        {error ? (
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        ) : null}
 
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <MetricCard
@@ -302,7 +239,6 @@ export default function DashboardPageClient() {
             hint={`${summary.totalTitles} titles tracked across the system`}
             accent="text-[#1f2937]"
             icon={Boxes}
-            loading={loading}
           />
           <MetricCard
             label="Books In Stock"
@@ -310,7 +246,6 @@ export default function DashboardPageClient() {
             hint={`${summary.stockRate}% of tracked copies are currently available`}
             accent="text-emerald-600"
             icon={BookOpen}
-            loading={loading}
           />
           <MetricCard
             label="Books Sold"
@@ -318,7 +253,6 @@ export default function DashboardPageClient() {
             hint="Recorded transactions shared with the mobile app"
             accent="text-[#c8102e]"
             icon={ShoppingCart}
-            loading={loading}
           />
           <MetricCard
             label="Shelves Assigned"
@@ -326,7 +260,6 @@ export default function DashboardPageClient() {
             hint={`${Math.max(summary.totalCopies - summary.assignedShelves, 0)} copies still need shelf assignment`}
             accent="text-[#9f1027]"
             icon={MapPin}
-            loading={loading}
           />
           <MetricCard
             label="Attention Needed"
@@ -334,7 +267,6 @@ export default function DashboardPageClient() {
             hint={`${summary.lost} lost, ${summary.checkedOut} checked out`}
             accent="text-amber-600"
             icon={TrendingUp}
-            loading={loading}
           />
         </section>
 
