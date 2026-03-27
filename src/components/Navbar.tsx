@@ -5,28 +5,16 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import {
-  BarChart2,
-  ClipboardList,
   Database,
-  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
-  PackagePlus,
-  Settings,
-  ShoppingCart,
   X,
 } from 'lucide-react';
 
 const navItems = [
   { href: '/statistics', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/inventory', label: 'Inventory', icon: Database },
-  { href: '/sales', label: 'Sales', icon: ShoppingCart },
-  { href: '/stock-count', label: 'Stock Count', icon: ClipboardList },
-  { href: '/reports', label: 'Reports', icon: BarChart2 },
-  { href: '/add/single', label: 'Single Add', icon: PackagePlus },
-  { href: '/add/bulk', label: 'Bulk Add', icon: Layers },
-  { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
 export default function Navbar() {

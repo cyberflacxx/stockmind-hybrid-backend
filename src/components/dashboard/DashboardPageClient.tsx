@@ -1,8 +1,6 @@
 import Link from 'next/link';
 import {
   Activity,
-  ArrowUpRight,
-  BarChart2,
   BookCopy,
   BookOpen,
   Boxes,
@@ -10,7 +8,6 @@ import {
   Layers,
   MapPin,
   RefreshCw,
-  ScanLine,
   ShoppingCart,
   TrendingUp,
 } from 'lucide-react';
@@ -217,13 +214,6 @@ export default function DashboardPageClient({
                 <BookCopy size={16} />
                 Open inventory
               </Link>
-              <Link
-                href="/reports"
-                className="rk-button-ghost inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold"
-              >
-                <BarChart2 size={16} />
-                Open reports
-              </Link>
             </div>
           </div>
         </section>
@@ -346,36 +336,26 @@ export default function DashboardPageClient({
             <div className="rk-surface rounded-[28px] p-6">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold text-[#1f2937]">Operations</h2>
-                  <p className="text-sm text-[#6b7280]">Daily management shortcuts and exports.</p>
+                  <h2 className="text-lg font-semibold text-[#1f2937]">Exports</h2>
+                  <p className="text-sm text-[#6b7280]">Direct data exports from the shared live system.</p>
                 </div>
-                <div className="rounded-full bg-[#fff0f2] px-3 py-1 text-xs font-semibold text-[#9f1027]">Shared credentials</div>
+                <div className="rounded-full bg-[#fff0f2] px-3 py-1 text-xs font-semibold text-[#9f1027]">Web-safe actions</div>
               </div>
               <div className="mt-5 grid gap-3">
-                <Link
-                  href="/add/single"
-                  className="rk-button-primary inline-flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-semibold"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <ScanLine size={16} />
-                    Single add
-                  </span>
-                  <ArrowUpRight size={16} />
-                </Link>
                 <div className="grid grid-cols-2 gap-3">
                   <Link
-                    href="/add/bulk"
+                    href="/statistics"
                     className="rk-button-ghost inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold"
                   >
-                    <Layers size={16} />
-                    Bulk add
+                    <RefreshCw size={16} />
+                    Refresh
                   </Link>
                   <Link
-                    href="/sales"
+                    href="/inventory"
                     className="rk-button-ghost inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold"
                   >
-                    <ShoppingCart size={16} />
-                    Record sale
+                    <BookCopy size={16} />
+                    Inventory
                   </Link>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
