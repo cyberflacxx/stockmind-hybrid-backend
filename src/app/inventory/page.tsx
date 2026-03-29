@@ -332,8 +332,14 @@ export default function InventoryPage() {
   }, [items.length, page, total]);
 
   const pageSummary = useMemo(() => {
-    const shelved = items.filter((item) => Boolean(item.location?.trim())).length;
-    const unshelved = items.length - shelved;
+    const assignedShelfNames = new Set(
+      items
+        .map((item) => item.location?.trim())
+        .filter((value): value is string => Boolean(value))
+        .map((value) => value.toLowerCase())
+    );
+    const shelved = assignedShelfNames.size;
+    const unshelved = items.filter((item) => !item.location?.trim()).length;
     const inStock = items.filter((item) => item.status === 'in_stock').length;
     const activeTitles = new Set(items.map((item) => item.book?.id).filter(Boolean)).size;
     return { shelved, unshelved, inStock, activeTitles };
@@ -390,7 +396,7 @@ export default function InventoryPage() {
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[
             { label: 'Filtered records', value: total, hint: rangeText },
-            { label: 'Shelves assigned', value: pageSummary.shelved, hint: 'Visible rows with shelf/location data' },
+            { label: 'Shelves assigned', value: pageSummary.shelved, hint: 'Unique visible shelf/location names' },
             { label: 'Awaiting shelf', value: pageSummary.unshelved, hint: 'Visible rows without location assignment' },
             { label: 'Titles visible', value: pageSummary.activeTitles, hint: `${pageSummary.inStock} visible rows currently in stock` },
           ].map((card) => (
@@ -535,8 +541,9 @@ export default function InventoryPage() {
                       </td>
                       <td className="px-4 py-4 align-top">
                         <button
+                          type="button"
                           onClick={() => beginEdit(item)}
-                          className="rk-button-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
+                          className="rk-button-ghost inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
                         >
                           <Edit3 size={13} />
                           Manage
@@ -574,196 +581,223 @@ export default function InventoryPage() {
         </section>
 
         {editing && (
-          <section className="rk-surface rounded-[28px] p-6 space-y-5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-[#1f2937]">Manage inventory item</h2>
-                <p className="text-sm text-[#6b7280]">Edit the individual copy and the linked title metadata without leaving the table.</p>
-              </div>
-              <button onClick={closeEdit} className="rk-button-ghost rounded-2xl px-4 py-2 text-sm font-semibold">
-                Close
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <div className="rounded-[24px] border border-[#f3c6cc] bg-white p-5 space-y-4 shadow-[0_12px_32px_rgba(200,16,46,0.06)]">
-                <h3 className="text-base font-semibold text-[#1f2937]">Copy and shelf data</h3>
-
+          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#1f2937]/45 px-4 py-8">
+            <div className="w-full max-w-6xl space-y-5 rounded-[28px] border border-[#f3c6cc] bg-[#fffafa] p-6 shadow-[0_24px_80px_rgba(31,41,55,0.25)]">
+              <div className="flex items-center justify-between gap-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.16em] text-[#9f1027]">EPC tag</label>
-                  <input
-                    type="text"
-                    value={editing.epc_tag}
-                    onChange={(event) => setEditing({ ...editing, epc_tag: event.target.value.toUpperCase() })}
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
+                  <h2 className="text-lg font-semibold text-[#1f2937]">Manage inventory item</h2>
+                  <p className="text-sm text-[#6b7280]">Update the copy, shelf, title metadata, or delete this record from one control panel.</p>
                 </div>
-
-                <SelectOrAdd
-                  label="Location / Shelf"
-                  value={editing.location}
-                  onChange={(value) => setEditing({ ...editing, location: value === '__other__' ? '' : value })}
-                  options={locations}
-                  onAddNew={(value) => {
-                    addLocation(value);
-                    setEditing((prev) => (prev ? { ...prev, location: value } : prev));
-                  }}
-                  placeholder="Select shelf"
-                />
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.16em] text-[#9f1027]">Status</label>
-                  <select
-                    value={editing.status}
-                    onChange={(event) =>
-                      setEditing({
-                        ...editing,
-                        status: event.target.value as EditState['status'],
-                      })
-                    }
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  >
-                    <option value="in_stock">In stock</option>
-                    <option value="checked_out">Checked out</option>
-                    <option value="lost">Lost</option>
-                  </select>
-                </div>
-
-                <button
-                  onClick={() => void saveCopy()}
-                  disabled={saving}
-                  className="rk-button-primary w-full rounded-2xl px-4 py-3 text-sm font-semibold disabled:opacity-50"
-                >
-                  Save copy changes
+                <button type="button" onClick={closeEdit} className="rk-button-ghost rounded-2xl px-4 py-2 text-sm font-semibold">
+                  Close
                 </button>
               </div>
 
-              <div className="rounded-[24px] border border-[#f3c6cc] bg-white p-5 space-y-4 shadow-[0_12px_32px_rgba(200,16,46,0.06)]">
-                <h3 className="text-base font-semibold text-[#1f2937]">Title metadata</h3>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.16em] text-[#9f1027]">Title</label>
-                  <input
-                    type="text"
-                    value={editing.title}
-                    onChange={(event) => setEditing({ ...editing, title: event.target.value })}
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                <div className="rounded-2xl border border-[#f3c6cc] bg-white px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Current title</div>
+                  <div className="mt-2 text-sm font-semibold text-[#1f2937]">{editing.title || 'Untitled'}</div>
                 </div>
+                <div className="rounded-2xl border border-[#f3c6cc] bg-white px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">ISBN</div>
+                  <div className="mt-2 font-mono text-sm text-[#374151]">{editing.isbn || '-'}</div>
+                </div>
+                <div className="rounded-2xl border border-[#f3c6cc] bg-white px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Shelf</div>
+                  <div className="mt-2 text-sm font-semibold text-[#374151]">{editing.location || 'Unassigned'}</div>
+                </div>
+                <div className="rounded-2xl border border-[#f3c6cc] bg-white px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Status</div>
+                  <div className="mt-2"><StatusBadge status={editing.status} /></div>
+                </div>
+              </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={editing.isbn}
-                    onChange={(event) => setEditing({ ...editing, isbn: event.target.value })}
-                    placeholder="ISBN"
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <div className="rounded-[24px] border border-[#f3c6cc] bg-white p-5 space-y-4 shadow-[0_12px_32px_rgba(200,16,46,0.06)]">
+                  <h3 className="text-base font-semibold text-[#1f2937]">Copy and shelf data</h3>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.16em] text-[#9f1027]">EPC tag</label>
+                    <input
+                      type="text"
+                      value={editing.epc_tag}
+                      onChange={(event) => setEditing({ ...editing, epc_tag: event.target.value.toUpperCase() })}
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
+
                   <SelectOrAdd
-                    label="Category"
-                    value={editing.category}
-                    onChange={(value) => setEditing({ ...editing, category: value === '__other__' ? '' : value })}
-                    options={categories}
+                    label="Location / Shelf"
+                    value={editing.location}
+                    onChange={(value) => setEditing({ ...editing, location: value === '__other__' ? '' : value })}
+                    options={locations}
                     onAddNew={(value) => {
-                      addCategory(value);
-                      setEditing((prev) => (prev ? { ...prev, category: value } : prev));
+                      addLocation(value);
+                      setEditing((prev) => (prev ? { ...prev, location: value } : prev));
                     }}
-                    placeholder="Select category"
+                    placeholder="Select shelf"
                   />
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.16em] text-[#9f1027]">Status</label>
+                    <select
+                      value={editing.status}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          status: event.target.value as EditState['status'],
+                        })
+                      }
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    >
+                      <option value="in_stock">In stock</option>
+                      <option value="checked_out">Checked out</option>
+                      <option value="lost">Lost</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void saveCopy()}
+                    disabled={saving}
+                    className="rk-button-primary w-full rounded-2xl px-4 py-3 text-sm font-semibold disabled:opacity-50"
+                  >
+                    Save copy changes
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={editing.author}
-                    onChange={(event) => setEditing({ ...editing, author: event.target.value })}
-                    placeholder="Author"
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
-                  <input
-                    type="text"
-                    value={editing.publisher}
-                    onChange={(event) => setEditing({ ...editing, publisher: event.target.value })}
-                    placeholder="Publisher"
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
-                </div>
+                <div className="rounded-[24px] border border-[#f3c6cc] bg-white p-5 space-y-4 shadow-[0_12px_32px_rgba(200,16,46,0.06)]">
+                  <h3 className="text-base font-semibold text-[#1f2937]">Title metadata</h3>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={editing.edition}
-                    onChange={(event) => setEditing({ ...editing, edition: event.target.value })}
-                    placeholder="Edition"
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={editing.list_price}
-                    onChange={(event) => setEditing({ ...editing, list_price: event.target.value })}
-                    placeholder="List price"
-                    className="rk-input w-full px-3 py-2.5 text-sm"
-                  />
-                </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.16em] text-[#9f1027]">Title</label>
+                    <input
+                      type="text"
+                      value={editing.title}
+                      onChange={(event) => setEditing({ ...editing, title: event.target.value })}
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
 
-                <button
-                  onClick={() => void saveTitle()}
-                  disabled={saving || !editing.titleId}
-                  className="rk-button-primary w-full rounded-2xl px-4 py-3 text-sm font-semibold disabled:opacity-50"
-                >
-                  Save title changes
-                </button>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={editing.isbn}
+                      onChange={(event) => setEditing({ ...editing, isbn: event.target.value })}
+                      placeholder="ISBN"
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                    <SelectOrAdd
+                      label="Category"
+                      value={editing.category}
+                      onChange={(value) => setEditing({ ...editing, category: value === '__other__' ? '' : value })}
+                      options={categories}
+                      onAddNew={(value) => {
+                        addCategory(value);
+                        setEditing((prev) => (prev ? { ...prev, category: value } : prev));
+                      }}
+                      placeholder="Select category"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={editing.author}
+                      onChange={(event) => setEditing({ ...editing, author: event.target.value })}
+                      placeholder="Author"
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={editing.publisher}
+                      onChange={(event) => setEditing({ ...editing, publisher: event.target.value })}
+                      placeholder="Publisher"
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={editing.edition}
+                      onChange={(event) => setEditing({ ...editing, edition: event.target.value })}
+                      placeholder="Edition"
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editing.list_price}
+                      onChange={(event) => setEditing({ ...editing, list_price: event.target.value })}
+                      placeholder="List price"
+                      className="rk-input w-full px-3 py-2.5 text-sm"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void saveTitle()}
+                    disabled={saving || !editing.titleId}
+                    className="rk-button-primary w-full rounded-2xl px-4 py-3 text-sm font-semibold disabled:opacity-50"
+                  >
+                    Save title changes
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-[24px] border border-red-200 bg-red-50 p-5 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-red-700">
+                  <ShieldAlert size={15} />
+                  Safe delete controls
+                </div>
+                <p className="text-sm text-red-600">
+                  Soft delete is the default. Hard delete is for controlled cleanup only and still respects the linked sales safeguards.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void deleteCopy('soft')}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    <Trash2 size={12} />
+                    Soft delete copy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteCopy('hard')}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    Hard delete copy
+                  </button>
+                  {editing.titleId && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void deleteTitle('soft')}
+                        disabled={saving}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        <Trash2 size={12} />
+                        Soft delete title
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteTitle('hard')}
+                        disabled={saving}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        Hard delete title
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
-
-            <div className="rounded-[24px] border border-red-200 bg-red-50 p-5 space-y-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-red-700">
-                <ShieldAlert size={15} />
-                Safe delete controls
-              </div>
-              <p className="text-sm text-red-600">
-                Soft delete is the default. Hard delete is for controlled cleanup only and still respects the linked sales safeguards.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => void deleteCopy('soft')}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                >
-                  <Trash2 size={12} />
-                  Soft delete copy
-                </button>
-                <button
-                  onClick={() => void deleteCopy('hard')}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                >
-                  Hard delete copy
-                </button>
-                {editing.titleId && (
-                  <>
-                    <button
-                      onClick={() => void deleteTitle('soft')}
-                      disabled={saving}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                    >
-                      <Trash2 size={12} />
-                      Soft delete title
-                    </button>
-                    <button
-                      onClick={() => void deleteTitle('hard')}
-                      disabled={saving}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                    >
-                      Hard delete title
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </section>
+          </div>
         )}
       </main>
       <Footer />
