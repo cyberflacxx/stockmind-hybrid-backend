@@ -92,12 +92,17 @@ export default function DashboardPageClient({
 }) {
   const summary: DashboardSummary = (() => {
     const totalCopies = copies.length;
-    const inStock = copies.filter((row) => row.status === 'in_stock').length;
+    const totalSales = sales.length;
     const checkedOut = copies.filter((row) => row.status === 'checked_out').length;
     const lost = copies.filter((row) => row.status === 'lost').length;
+    const inStock = Math.max(totalCopies - (lost + totalSales), 0);
     const totalTitles = new Set(copies.map((row) => row.book_id)).size;
-    const totalSales = sales.length;
-    const assignedShelves = copies.filter((row) => Boolean(row.location?.trim())).length;
+    const assignedShelves = new Set(
+      copies
+        .map((row) => row.location?.trim())
+        .filter((value): value is string => Boolean(value))
+        .map((value) => value.toLowerCase())
+    ).size;
     const stockRate = totalCopies > 0 ? Math.round((inStock / totalCopies) * 100) : 0;
     return { totalCopies, inStock, checkedOut, lost, totalTitles, totalSales, assignedShelves, stockRate };
   })();
@@ -233,7 +238,7 @@ export default function DashboardPageClient({
           <MetricCard
             label="Books In Stock"
             value={summary.inStock}
-            hint={`${summary.stockRate}% of tracked copies are currently available`}
+            hint={`${summary.stockRate}% of tracked copies remain after sold and lost books are removed`}
             accent="text-emerald-600"
             icon={BookOpen}
           />
@@ -247,7 +252,7 @@ export default function DashboardPageClient({
           <MetricCard
             label="Shelves Assigned"
             value={summary.assignedShelves}
-            hint={`${Math.max(summary.totalCopies - summary.assignedShelves, 0)} copies still need shelf assignment`}
+            hint="Unique shelf locations currently assigned in the system"
             accent="text-[#9f1027]"
             icon={MapPin}
           />
