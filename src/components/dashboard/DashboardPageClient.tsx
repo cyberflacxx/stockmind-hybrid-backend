@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 
+import DashboardAutoRefresh from '@/components/dashboard/DashboardAutoRefresh';
 import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 import StatusBadge from '@/components/StatusBadge';
@@ -92,10 +93,10 @@ export default function DashboardPageClient({
 }) {
   const summary: DashboardSummary = (() => {
     const totalCopies = copies.length;
-    const totalSales = sales.length;
     const checkedOut = copies.filter((row) => row.status === 'checked_out').length;
     const lost = copies.filter((row) => row.status === 'lost').length;
-    const inStock = Math.max(totalCopies - (lost + totalSales), 0);
+    const totalSales = checkedOut;
+    const inStock = Math.max(totalCopies - (lost + checkedOut), 0);
     const totalTitles = new Set(copies.map((row) => row.book_id)).size;
     const assignedShelves = new Set(
       copies
@@ -180,6 +181,7 @@ export default function DashboardPageClient({
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
+      <DashboardAutoRefresh intervalMs={10000} />
       <Navbar />
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         <section className="rk-surface rounded-[28px] p-6 lg:p-8">
@@ -245,7 +247,7 @@ export default function DashboardPageClient({
           <MetricCard
             label="Books Sold"
             value={summary.totalSales}
-            hint="Recorded transactions shared with the mobile app"
+            hint="Copies currently marked sold in the live system"
             accent="text-[#c8102e]"
             icon={ShoppingCart}
           />
