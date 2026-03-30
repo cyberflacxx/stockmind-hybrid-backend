@@ -1,5 +1,6 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
 
+import { SESSION_ACTIVITY_COOKIE_NAME, isActivityExpired } from '@/lib/auth/inactivity';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/server/auth';
 
 function isPublicPath(pathname: string): boolean {
@@ -25,20 +26,27 @@ export async function proxy(req: NextRequest) {
   }
 
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const activity = req.cookies.get(SESSION_ACTIVITY_COOKIE_NAME)?.value;
   if (token) {
     const claims = await verifySessionToken(token);
-    if (claims && claims.role === 'admin') {
+    if (claims && claims.role === 'admin' && !isActivityExpired(activity)) {
       return NextResponse.next();
     }
   }
 
   if (pathname.startsWith('/api/')) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const response = NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    response.cookies.set(SESSION_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+    response.cookies.set(SESSION_ACTIVITY_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+    return response;
   }
 
   const loginUrl = req.nextUrl.clone();
   loginUrl.pathname = '/login';
-  return NextResponse.redirect(loginUrl);
+  const response = NextResponse.redirect(loginUrl);
+  response.cookies.set(SESSION_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+  response.cookies.set(SESSION_ACTIVITY_COOKIE_NAME, '', { path: '/', maxAge: 0 });
+  return response;
 }
 
 export const config = {

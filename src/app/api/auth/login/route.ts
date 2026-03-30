@@ -1,5 +1,6 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
 
+import { SESSION_ACTIVITY_COOKIE_NAME, currentActivityValue } from '@/lib/auth/inactivity';
 import {
   SESSION_COOKIE_NAME,
   authenticateCredentials,
@@ -61,6 +62,13 @@ export async function POST(req: NextRequest) {
     const response = NextResponse.json({ ok: true });
     response.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
+      secure: isProd(),
+      sameSite: 'lax',
+      path: '/',
+      maxAge: ttl,
+    });
+    response.cookies.set(SESSION_ACTIVITY_COOKIE_NAME, currentActivityValue(), {
+      httpOnly: false,
       secure: isProd(),
       sameSite: 'lax',
       path: '/',
