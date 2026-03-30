@@ -41,6 +41,24 @@ create table if not exists sync_book_copies (
   index idx_sync_book_copies_deleted_at (deleted_at)
 );
 
+create table if not exists sync_book_boxes (
+  id varchar(36) primary key,
+  book_id varchar(36) not null,
+  epc_tag varchar(255) not null unique,
+  quantity int not null,
+  location varchar(255) null,
+  created_at datetime(6) not null,
+  updated_at datetime(6) not null,
+  deleted_at datetime(6) null,
+  last_synced_at datetime(6) null,
+  last_modified_by varchar(255) null,
+  device_id varchar(255) null,
+  row_version bigint not null default 1,
+  index idx_sync_book_boxes_book_id (book_id),
+  index idx_sync_book_boxes_updated_at (updated_at),
+  index idx_sync_book_boxes_deleted_at (deleted_at)
+);
+
 create table if not exists sync_sales (
   id varchar(36) primary key,
   copy_id varchar(36) null,

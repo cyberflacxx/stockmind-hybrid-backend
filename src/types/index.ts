@@ -27,6 +27,21 @@ export interface BookCopyWithMaster extends BookCopy {
   books_master: BookMaster;
 }
 
+export interface BookBox {
+  id: string;
+  book_id: string;
+  epc_tag: string;
+  quantity: number;
+  location: string | null;
+  created_at: string;
+  updated_at: string;
+  books_master?: BookMaster;
+}
+
+export interface BookBoxWithMaster extends BookBox {
+  books_master: BookMaster;
+}
+
 export interface DashboardStats {
   total_copies: number;
   in_stock: number;
@@ -76,6 +91,18 @@ export interface InventoryListRow {
   location: string | null;
   status: BookStatus;
   date_added: string;
+  updated_at: string;
+  row_version: number;
+  book: BookMaster | null;
+}
+
+export interface InventoryBoxListRow {
+  id: string;
+  book_id: string;
+  epc_tag: string;
+  quantity: number;
+  location: string | null;
+  created_at: string;
   updated_at: string;
   row_version: number;
   book: BookMaster | null;

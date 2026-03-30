@@ -76,6 +76,40 @@ class BookCopyLocal {
   final int rowVersion;
 }
 
+class BookBoxLocal {
+  BookBoxLocal({
+    required this.localId,
+    required this.remoteId,
+    required this.bookLocalId,
+    this.bookRemoteId,
+    required this.epcTag,
+    required this.quantity,
+    this.location,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+    required this.syncStatus,
+    this.lastSyncedAt,
+    required this.deviceId,
+    required this.rowVersion,
+  });
+
+  final String localId;
+  final String? remoteId;
+  final String bookLocalId;
+  final String? bookRemoteId;
+  final String epcTag;
+  final int quantity;
+  final String? location;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  final SyncStatus syncStatus;
+  final String? lastSyncedAt;
+  final String deviceId;
+  final int rowVersion;
+}
+
 class SaleLocal {
   SaleLocal({
     required this.localId,
@@ -148,6 +182,36 @@ class InventoryRow {
   final String? category;
   final String? location;
   final String status;
+  final String updatedAt;
+  final SyncStatus syncStatus;
+}
+
+class BoxInventoryRow {
+  BoxInventoryRow({
+    required this.boxLocalId,
+    required this.boxRemoteId,
+    required this.bookLocalId,
+    required this.bookRemoteId,
+    required this.epcTag,
+    required this.quantity,
+    required this.title,
+    this.isbn,
+    this.category,
+    this.location,
+    required this.updatedAt,
+    required this.syncStatus,
+  });
+
+  final String boxLocalId;
+  final String? boxRemoteId;
+  final String bookLocalId;
+  final String? bookRemoteId;
+  final String epcTag;
+  final int quantity;
+  final String title;
+  final String? isbn;
+  final String? category;
+  final String? location;
   final String updatedAt;
   final SyncStatus syncStatus;
 }

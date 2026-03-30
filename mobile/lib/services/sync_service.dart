@@ -246,7 +246,9 @@ class SyncService {
   }) async {
     final hydrated = Map<String, dynamic>.from(payload);
 
-    if (tableName == 'book_copies' || tableName == 'sales') {
+    if (tableName == 'book_copies' ||
+        tableName == 'book_boxes' ||
+        tableName == 'sales') {
       final hasBookId =
           (hydrated['book_id'] as String?)?.trim().isNotEmpty ?? false;
       final bookLocalId = hydrated['book_local_id'] as String?;

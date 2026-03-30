@@ -50,6 +50,19 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
+    const { data: boxData, error: boxError } = await supabase
+      .from('book_boxes')
+      .select(
+        'id, book_id, epc_tag, quantity, location, created_at, updated_at, deleted_at, row_version, books_master(id, title, isbn, category, author, publisher, edition, list_price, deleted_at)'
+      )
+      .is('deleted_at', null)
+      .order('updated_at', { ascending: false })
+      .limit(MAX_SCAN_ROWS);
+
+    if (boxError) {
+      return NextResponse.json({ error: boxError.message }, { status: 500 });
+    }
+
     const rows = (data ?? []).map((row) => {
       const master = Array.isArray(row.books_master) ? row.books_master[0] : row.books_master;
       return {
@@ -59,6 +72,32 @@ export async function GET(req: NextRequest) {
         location: row.location,
         status: row.status,
         date_added: row.date_added,
+        updated_at: row.updated_at,
+        row_version: row.row_version,
+        book: master
+          ? {
+              id: master.id,
+              title: master.title,
+              isbn: master.isbn,
+              category: master.category,
+              author: master.author,
+              publisher: master.publisher,
+              edition: master.edition,
+              list_price: master.list_price,
+            }
+          : null,
+      };
+    });
+
+    const boxRows = (boxData ?? []).map((row) => {
+      const master = Array.isArray(row.books_master) ? row.books_master[0] : row.books_master;
+      return {
+        id: row.id,
+        book_id: row.book_id,
+        epc_tag: row.epc_tag,
+        quantity: row.quantity,
+        location: row.location,
+        created_at: row.created_at,
         updated_at: row.updated_at,
         row_version: row.row_version,
         book: master
@@ -112,14 +151,56 @@ export async function GET(req: NextRequest) {
       return haystack.includes(q);
     });
 
+    const filteredBoxes = boxRows.filter((row) => {
+      if (status && status !== 'all' && status !== 'in_stock') {
+        return false;
+      }
+
+      const rowCategory = asString(row.book?.category).trim().toLowerCase();
+      if (category && rowCategory !== category) {
+        return false;
+      }
+
+      const rowLocation = asString(row.location).trim().toLowerCase();
+      if (location && rowLocation !== location) {
+        return false;
+      }
+
+      if (!q) {
+        return true;
+      }
+
+      const haystack = [
+        asString(row.epc_tag),
+        asString(row.location),
+        asString(row.book?.title),
+        asString(row.book?.isbn),
+        asString(row.book?.category),
+        asString(row.book?.author),
+        asString(row.book?.publisher),
+        asString(row.book?.edition),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      return haystack.includes(q);
+    });
+
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
     const start = (safePage - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
+    const boxQuantityTotal = filteredBoxes.reduce(
+      (sum, row) => sum + (typeof row.quantity === 'number' ? row.quantity : 0),
+      0
+    );
 
     return NextResponse.json({
       items,
+      box_items: filteredBoxes,
+      box_total: filteredBoxes.length,
+      box_quantity_total: boxQuantityTotal,
       page: safePage,
       page_size: pageSize,
       total,

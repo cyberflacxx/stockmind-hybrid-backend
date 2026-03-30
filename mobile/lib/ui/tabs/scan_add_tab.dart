@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/import/import_parser.dart';
 import '../../services/app_state.dart';
 import '../theme.dart';
+
+enum _BulkEntryMode { copies, box }
 
 class ScanAddTab extends StatefulWidget {
   const ScanAddTab({super.key, required this.appState});
@@ -39,6 +42,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
   String? _titleSelection = _manualTitleValue;
   String _categorySelection = _fixedCategories.first;
   double _scanRangeMeters = 5.0;
+  _BulkEntryMode _bulkEntryMode = _BulkEntryMode.copies;
   List<_CsvBookRow> _csvRows = <_CsvBookRow>[];
   List<String> _isbnProductChoices = <String>[];
   List<_TitleOption> _savedTitleOptions = <_TitleOption>[];
@@ -53,10 +57,13 @@ class _ScanAddTabState extends State<ScanAddTab> {
       TextEditingController(text: _fixedCategories.first);
   final _locationController = TextEditingController();
   final _scanRangeController = TextEditingController(text: '5.0');
+  final _boxQuantityController = TextEditingController(text: '1');
 
   final _bulkInputController = TextEditingController();
   final _bulkInputFocusNode = FocusNode();
   final List<String> _bulkTags = [];
+  Timer? _bulkInputDebounce;
+  Timer? _bulkFocusKeepAlive;
 
   @override
   void initState() {
@@ -72,8 +79,11 @@ class _ScanAddTabState extends State<ScanAddTab> {
     _categoryController.dispose();
     _locationController.dispose();
     _scanRangeController.dispose();
+    _boxQuantityController.dispose();
     _bulkInputController.dispose();
     _bulkInputFocusNode.dispose();
+    _bulkInputDebounce?.cancel();
+    _bulkFocusKeepAlive?.cancel();
     super.dispose();
   }
 
@@ -335,6 +345,163 @@ class _ScanAddTabState extends State<ScanAddTab> {
     }
   }
 
+  Future<void> _openTitleSearch() async {
+    final titleEntries = _titleMenuEntries();
+    if (!mounted) {
+      return;
+    }
+
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        var query = '';
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final normalizedQuery = query.trim().toLowerCase();
+            final filteredEntries = titleEntries.where((entry) {
+              if (normalizedQuery.isEmpty) {
+                return true;
+              }
+              final haystack =
+                  '${entry.title} ${entry.supportingText}'.toLowerCase();
+              return haystack.contains(normalizedQuery);
+            }).toList();
+
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 12,
+                  right: 12,
+                  top: 12,
+                  bottom: MediaQuery.of(context).viewInsets.bottom + 12,
+                ),
+                child: Container(
+                  constraints: const BoxConstraints(maxHeight: 620),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Search book title',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    color: AppTheme.foreground,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Find a saved or imported title without scrolling the full list.',
+                              style: TextStyle(
+                                color: AppTheme.muted,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              autofocus: true,
+                              onChanged: (value) {
+                                setModalState(() {
+                                  query = value;
+                                });
+                              },
+                              decoration: const InputDecoration(
+                                labelText: 'Search title',
+                                prefixIcon: Icon(Icons.search_rounded),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Expanded(
+                        child: filteredEntries.isEmpty
+                            ? const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(18),
+                                  child: Text(
+                                    'No matching titles found.',
+                                    style: TextStyle(color: AppTheme.muted),
+                                  ),
+                                ),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 8,
+                                ),
+                                itemCount: filteredEntries.length,
+                                separatorBuilder: (_, __) =>
+                                    const Divider(height: 1),
+                                itemBuilder: (context, index) {
+                                  final entry = filteredEntries[index];
+                                  final isSelected = entry.value ==
+                                      (_titleSelection ?? _manualTitleValue);
+                                  return ListTile(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    selected: isSelected,
+                                    selectedTileColor:
+                                        AppTheme.brand.withAlpha(10),
+                                    title: Text(
+                                      entry.title,
+                                      style: TextStyle(
+                                        color: entry.value == _manualTitleValue
+                                            ? AppTheme.brandDark
+                                            : AppTheme.foreground,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      entry.supportingText,
+                                      style: const TextStyle(
+                                        color: AppTheme.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    trailing: isSelected
+                                        ? const Icon(
+                                            Icons.check_circle_rounded,
+                                            color: AppTheme.brand,
+                                          )
+                                        : null,
+                                    onTap: () =>
+                                        Navigator.of(sheetContext).pop(
+                                      entry.value,
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (selected != null) {
+      _onTitleSelected(selected);
+    }
+  }
+
   void _onIsbnChanged(String value) {
     final isbn = value.trim();
     final normalized = _normalizeLookupKey(isbn);
@@ -523,7 +690,84 @@ class _ScanAddTabState extends State<ScanAddTab> {
     }
   }
 
-  void _appendBulkTag() {
+  Future<void> _saveBoxTag() async {
+    final title = _resolvedTitle();
+    final quantity = int.tryParse(_boxQuantityController.text.trim()) ?? 0;
+    if (title.isEmpty) {
+      setState(() {
+        _message = 'Book title is required.';
+      });
+      return;
+    }
+    if (quantity <= 0) {
+      setState(() {
+        _message = 'Quantity of books in box must be a whole number greater than zero.';
+      });
+      return;
+    }
+    if (_epcController.text.trim().isEmpty) {
+      setState(() {
+        _message = 'Box EPC tag is required.';
+      });
+      return;
+    }
+    if (!_applyScanRangeFromInput()) {
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _message = null;
+    });
+
+    try {
+      await widget.appState.addBoxTag(
+        epcTag: _epcController.text,
+        title: title,
+        quantity: quantity,
+        isbn: _isbnController.text.trim(),
+        category: _resolvedCategory(),
+        location: _locationController.text,
+      );
+
+      _epcController.clear();
+      _boxQuantityController.text = '1';
+      _message = 'Box tag saved locally and queued for sync.';
+      await _loadSavedTitles();
+    } catch (error) {
+      _message = error.toString().replaceFirst('Exception: ', '');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _submitting = false;
+        });
+      }
+    }
+  }
+
+  void _requestBulkInputFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _bulkContinuousScanActive) {
+        _bulkInputFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _startBulkFocusKeepAlive() {
+    _bulkFocusKeepAlive?.cancel();
+    _bulkFocusKeepAlive = Timer.periodic(const Duration(milliseconds: 700), (
+      _,
+    ) {
+      if (!mounted || !_bulkContinuousScanActive) {
+        return;
+      }
+      if (!_bulkInputFocusNode.hasFocus) {
+        _bulkInputFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _consumeBulkInput({bool keepFocusAfterConsume = true}) {
     if (!_applyScanRangeFromInput(showError: false)) {
       return;
     }
@@ -563,35 +807,40 @@ class _ScanAddTabState extends State<ScanAddTab> {
       }
     });
 
-    if (_bulkContinuousScanActive && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _bulkInputFocusNode.requestFocus();
-        }
-      });
+    if (_bulkContinuousScanActive && keepFocusAfterConsume && mounted) {
+      _requestBulkInputFocus();
     }
+  }
+
+  void _appendBulkTag() {
+    _consumeBulkInput();
   }
 
   void _startBulkContinuousScan() {
     if (!_applyScanRangeFromInput()) {
       return;
     }
+    _bulkInputDebounce?.cancel();
     setState(() {
       _bulkContinuousScanActive = true;
       _message =
           'Bulk continuous scan started. The app will keep capturing EPCs streamed into this field until you stop.';
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _bulkInputFocusNode.requestFocus();
-      }
-    });
+    _startBulkFocusKeepAlive();
+    _requestBulkInputFocus();
   }
 
-  void _stopBulkContinuousScan() {
+  void _stopBulkContinuousScan({bool preserveMessage = true}) {
+    _bulkInputDebounce?.cancel();
+    if (_bulkInputController.text.trim().isNotEmpty) {
+      _consumeBulkInput(keepFocusAfterConsume: false);
+    }
+    _bulkFocusKeepAlive?.cancel();
     setState(() {
       _bulkContinuousScanActive = false;
-      _message = 'Bulk continuous scan stopped.';
+      if (preserveMessage) {
+        _message = 'Bulk continuous scan stopped.';
+      }
     });
   }
 
@@ -599,12 +848,20 @@ class _ScanAddTabState extends State<ScanAddTab> {
     if (!_bulkContinuousScanActive) {
       return;
     }
+    _bulkInputDebounce?.cancel();
     if (!RegExp(r'[\r\n,;\t ]').hasMatch(value)) {
+      _bulkInputDebounce = Timer(const Duration(milliseconds: 180), () {
+        if (mounted &&
+            _bulkContinuousScanActive &&
+            _bulkInputController.text.trim().isNotEmpty) {
+          _consumeBulkInput();
+        }
+      });
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _bulkContinuousScanActive) {
-        _appendBulkTag();
+        _consumeBulkInput();
       }
     });
   }
@@ -682,6 +939,10 @@ class _ScanAddTabState extends State<ScanAddTab> {
     final isSingleReady =
         _epcController.text.trim().isNotEmpty && _resolvedTitle().isNotEmpty;
     final isBulkReady = _resolvedTitle().isNotEmpty && _bulkTags.isNotEmpty;
+    final boxQuantity = int.tryParse(_boxQuantityController.text.trim()) ?? 0;
+    final isBoxReady = _resolvedTitle().isNotEmpty &&
+        boxQuantity > 0 &&
+        _epcController.text.trim().isNotEmpty;
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -719,15 +980,44 @@ class _ScanAddTabState extends State<ScanAddTab> {
                     ),
                   ],
                   selected: {_bulk},
-                  onSelectionChanged: (value) {
-                    setState(() {
-                      _bulk = value.first;
-                      if (!_bulk) {
-                        _bulkContinuousScanActive = false;
+                    onSelectionChanged: (value) {
+                      final nextBulk = value.first;
+                      if (!nextBulk && _bulkContinuousScanActive) {
+                        _stopBulkContinuousScan(preserveMessage: false);
                       }
-                    });
-                  },
+                    setState(() {
+                        _bulk = nextBulk;
+                      });
+                    },
                 ),
+                if (_bulk) ...[
+                  const SizedBox(height: 12),
+                  SegmentedButton<_BulkEntryMode>(
+                    segments: const [
+                      ButtonSegment<_BulkEntryMode>(
+                        value: _BulkEntryMode.copies,
+                        icon: Icon(Icons.layers_outlined),
+                        label: Text('Bulk Copies'),
+                      ),
+                      ButtonSegment<_BulkEntryMode>(
+                        value: _BulkEntryMode.box,
+                        icon: Icon(Icons.inventory_2_outlined),
+                        label: Text('Tag Box'),
+                      ),
+                    ],
+                    selected: {_bulkEntryMode},
+                    onSelectionChanged: (value) {
+                      final nextMode = value.first;
+                      if (nextMode != _BulkEntryMode.copies &&
+                          _bulkContinuousScanActive) {
+                        _stopBulkContinuousScan(preserveMessage: false);
+                      }
+                      setState(() {
+                        _bulkEntryMode = nextMode;
+                      });
+                    },
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -826,6 +1116,13 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                 ),
                               ],
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed:
+                                _booksLoading ? null : _openTitleSearch,
+                            icon: const Icon(Icons.search_rounded),
+                            label: const Text('Search'),
                           ),
                         ],
                       ),
@@ -1090,7 +1387,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                     ),
                   ),
                 ],
-                if (_bulk)
+                if (_bulk && _bulkEntryMode == _BulkEntryMode.copies)
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1128,7 +1425,8 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                     focusNode: _bulkInputFocusNode,
                                     decoration: const InputDecoration(
                                       labelText: 'EPC Tag',
-                                      hintText: 'Scan continuously or type then add',
+                                      hintText:
+                                          'Pull the trigger once, let the reader stream tags, then press Stop Scan',
                                     ),
                                     onChanged: _maybeConsumeBulkScanInput,
                                     onSubmitted: (_) => _appendBulkTag(),
@@ -1136,14 +1434,18 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                 ),
                                 const SizedBox(width: 10),
                                 ElevatedButton.icon(
-                                  onPressed: _appendBulkTag,
+                                  onPressed: _bulkContinuousScanActive
+                                      ? null
+                                      : _appendBulkTag,
                                   icon:
                                       const Icon(Icons.qr_code_scanner_rounded),
                                   label: const Text('Scan'),
                                 ),
                                 const SizedBox(width: 8),
                                 ElevatedButton(
-                                  onPressed: _appendBulkTag,
+                                  onPressed: _bulkContinuousScanActive
+                                      ? null
+                                      : _appendBulkTag,
                                   child: const Text('Add EPC'),
                                 ),
                               ],
@@ -1158,7 +1460,8 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                 focusNode: _bulkInputFocusNode,
                                 decoration: const InputDecoration(
                                   labelText: 'EPC Tag',
-                                  hintText: 'Scan continuously or type then add',
+                                  hintText:
+                                      'Pull the trigger once, let the reader stream tags, then press Stop Scan',
                                 ),
                                 onChanged: _maybeConsumeBulkScanInput,
                                 onSubmitted: (_) => _appendBulkTag(),
@@ -1169,13 +1472,17 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                 runSpacing: 8,
                                 children: [
                                   ElevatedButton.icon(
-                                    onPressed: _appendBulkTag,
+                                    onPressed: _bulkContinuousScanActive
+                                        ? null
+                                        : _appendBulkTag,
                                     icon: const Icon(
                                         Icons.qr_code_scanner_rounded),
                                     label: const Text('Scan'),
                                   ),
                                   ElevatedButton(
-                                    onPressed: _appendBulkTag,
+                                    onPressed: _bulkContinuousScanActive
+                                        ? null
+                                        : _appendBulkTag,
                                     child: const Text('Add EPC'),
                                   ),
                                 ],
@@ -1196,7 +1503,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                       const SizedBox(height: 6),
                       Text(
                         _bulkContinuousScanActive
-                            ? 'Continuous scan is active. It will keep collecting any EPC batch streamed into this field until you stop, save, or leave Bulk Add.'
+                            ? 'Continuous scan is active. Once the reader starts streaming tags, the app will keep capturing them until you press Stop Scan.'
                             : 'Continuous scan is stopped.',
                         style: const TextStyle(
                           color: AppTheme.muted,
@@ -1273,6 +1580,45 @@ class _ScanAddTabState extends State<ScanAddTab> {
                       ],
                     ],
                   ),
+                if (_bulk && _bulkEntryMode == _BulkEntryMode.box)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: _boxQuantityController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Quantity of books in box *',
+                          hintText: 'Enter number of books in this tagged box',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _epcController,
+                              decoration: const InputDecoration(
+                                labelText: 'Box EPC Tag *',
+                                hintText: 'Scan or type the box EPC tag',
+                              ),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              _epcController.text =
+                                  _epcController.text.trim().toUpperCase();
+                              setState(() {});
+                            },
+                            icon: const Icon(Icons.qr_code_scanner_rounded),
+                            label: const Text('Scan'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 14),
                 if (_message != null)
                   Container(
@@ -1303,7 +1649,9 @@ class _ScanAddTabState extends State<ScanAddTab> {
                     onPressed: _submitting
                         ? null
                         : _bulk
-                            ? (isBulkReady ? _saveBulk : null)
+                            ? (_bulkEntryMode == _BulkEntryMode.box
+                                ? (isBoxReady ? _saveBoxTag : null)
+                                : (isBulkReady ? _saveBulk : null))
                             : (isSingleReady ? _saveSingle : null),
                     icon: _submitting
                         ? const SizedBox(
@@ -1313,11 +1661,18 @@ class _ScanAddTabState extends State<ScanAddTab> {
                           )
                         : Icon(
                             _bulk
-                                ? Icons.layers_outlined
+                                ? (_bulkEntryMode == _BulkEntryMode.box
+                                    ? Icons.inventory_2_outlined
+                                    : Icons.layers_outlined)
                                 : Icons.qr_code_scanner_rounded,
                           ),
-                    label:
-                        Text(_bulk ? 'Save Bulk Copies' : 'Save Single Copy'),
+                    label: Text(
+                      _bulk
+                          ? (_bulkEntryMode == _BulkEntryMode.box
+                              ? 'Save Box Tag'
+                              : 'Save Bulk Copies')
+                          : 'Save Single Copy',
+                    ),
                   ),
                 ),
               ],

@@ -3,6 +3,7 @@ import { readOptionalEnv } from '@/lib/server/env';
 const TABLE_MAP = {
   books_master: 'sync_books_master',
   book_copies: 'sync_book_copies',
+  book_boxes: 'sync_book_boxes',
   sales: 'sync_sales',
 } as const;
 

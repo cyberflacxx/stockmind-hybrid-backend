@@ -10,7 +10,7 @@ class LocalDatabase {
   static final LocalDatabase instance = LocalDatabase._();
 
   static const String _dbName = 'stockmind_mobile.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
 
   Database? _db;
 
@@ -34,6 +34,47 @@ class LocalDatabase {
               'ALTER TABLE auth_session ADD COLUMN password_hash TEXT');
           await db.execute(
               'ALTER TABLE auth_session ADD COLUMN password_salt TEXT');
+        }
+        if (oldVersion < 3) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS book_boxes_local (
+              local_id TEXT PRIMARY KEY,
+              remote_id TEXT,
+              book_local_id TEXT NOT NULL,
+              book_remote_id TEXT,
+              epc_tag TEXT NOT NULL,
+              quantity INTEGER NOT NULL,
+              location TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              deleted_at TEXT,
+              sync_status TEXT NOT NULL,
+              last_synced_at TEXT,
+              device_id TEXT NOT NULL,
+              row_version INTEGER NOT NULL DEFAULT 1,
+              FOREIGN KEY (book_local_id) REFERENCES books_master_local(local_id)
+            )
+          ''');
+          await db.execute(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_boxes_remote_id ON book_boxes_local(remote_id)');
+          await db.execute(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_boxes_epc_tag ON book_boxes_local(epc_tag)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_boxes_updated_at ON book_boxes_local(updated_at)');
+          await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_boxes_sync_status ON book_boxes_local(sync_status)');
+
+          final now =
+              DateTime.fromMillisecondsSinceEpoch(0).toUtc().toIso8601String();
+          await db.insert(
+            'sync_state',
+            {
+              'table_name': 'book_boxes',
+              'last_checkpoint': now,
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
         }
       },
       onOpen: (db) async {
@@ -97,6 +138,35 @@ class LocalDatabase {
         'CREATE INDEX idx_copies_updated_at ON book_copies_local(updated_at)');
     await db.execute(
         'CREATE INDEX idx_copies_sync_status ON book_copies_local(sync_status)');
+
+    await db.execute('''
+      CREATE TABLE book_boxes_local (
+        local_id TEXT PRIMARY KEY,
+        remote_id TEXT,
+        book_local_id TEXT NOT NULL,
+        book_remote_id TEXT,
+        epc_tag TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        location TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_status TEXT NOT NULL,
+        last_synced_at TEXT,
+        device_id TEXT NOT NULL,
+        row_version INTEGER NOT NULL DEFAULT 1,
+        FOREIGN KEY (book_local_id) REFERENCES books_master_local(local_id)
+      )
+    ''');
+
+    await db.execute(
+        'CREATE UNIQUE INDEX idx_boxes_remote_id ON book_boxes_local(remote_id)');
+    await db.execute(
+        'CREATE UNIQUE INDEX idx_boxes_epc_tag ON book_boxes_local(epc_tag)');
+    await db.execute(
+        'CREATE INDEX idx_boxes_updated_at ON book_boxes_local(updated_at)');
+    await db.execute(
+        'CREATE INDEX idx_boxes_sync_status ON book_boxes_local(sync_status)');
 
     await db.execute('''
       CREATE TABLE sales_local (
@@ -175,7 +245,7 @@ class LocalDatabase {
 
     final now =
         DateTime.fromMillisecondsSinceEpoch(0).toUtc().toIso8601String();
-    for (final table in const ['books_master', 'book_copies', 'sales']) {
+    for (final table in const ['books_master', 'book_copies', 'book_boxes', 'sales']) {
       await db.insert('sync_state', {
         'table_name': table,
         'last_checkpoint': now,

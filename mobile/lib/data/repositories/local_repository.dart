@@ -319,6 +319,17 @@ class LocalRepository {
           throw Exception('This EPC tag already exists in inventory.');
         }
 
+        final duplicateBox = await txn.query(
+          'book_boxes_local',
+          columns: ['local_id'],
+          where: 'epc_tag = ? AND deleted_at IS NULL',
+          whereArgs: [normalizedEpc],
+          limit: 1,
+        );
+        if (duplicateBox.isNotEmpty) {
+          throw Exception('This EPC tag already exists as a tagged box.');
+        }
+
         final staleDeleted = await txn.query(
           'book_copies_local',
           columns: ['local_id'],
@@ -331,6 +342,27 @@ class LocalRepository {
           if (staleLocalId != null && staleLocalId.trim().isNotEmpty) {
             await txn.update(
               'book_copies_local',
+              {
+                'epc_tag': '__DELETED__$staleLocalId',
+              },
+              where: 'local_id = ?',
+              whereArgs: [staleLocalId],
+            );
+          }
+        }
+
+        final staleDeletedBox = await txn.query(
+          'book_boxes_local',
+          columns: ['local_id'],
+          where: 'epc_tag = ? AND deleted_at IS NOT NULL',
+          whereArgs: [normalizedEpc],
+          limit: 1,
+        );
+        if (staleDeletedBox.isNotEmpty) {
+          final staleLocalId = staleDeletedBox.first['local_id'] as String?;
+          if (staleLocalId != null && staleLocalId.trim().isNotEmpty) {
+            await txn.update(
+              'book_boxes_local',
               {
                 'epc_tag': '__DELETED__$staleLocalId',
               },
@@ -432,6 +464,193 @@ class LocalRepository {
           lower.contains('idx_copies_epc_tag')) {
         throw Exception(
           'This EPC tag already exists in inventory. Delete the old record or use another EPC.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> createBoxTag({
+    required String epcTag,
+    required String title,
+    required int quantity,
+    String? isbn,
+    String? category,
+    String? location,
+  }) async {
+    final normalizedEpc = epcTag.trim().toUpperCase();
+    if (normalizedEpc.isEmpty || title.trim().isEmpty || quantity <= 0) {
+      throw ArgumentError('Book title, quantity, and EPC are required.');
+    }
+
+    try {
+      await _database.transaction((txn) async {
+        final now = _now();
+
+        final duplicateCopy = await txn.query(
+          'book_copies_local',
+          columns: ['local_id', 'status'],
+          where: 'epc_tag = ? AND deleted_at IS NULL',
+          whereArgs: [normalizedEpc],
+          limit: 1,
+        );
+        if (duplicateCopy.isNotEmpty) {
+          final status = (duplicateCopy.first['status'] as String?) ?? '';
+          if (status == 'checked_out') {
+            throw Exception(
+              'This EPC tag is already sold and cannot be reused for a box tag.',
+            );
+          }
+          throw Exception('This EPC tag already exists in inventory.');
+        }
+
+        final duplicateBox = await txn.query(
+          'book_boxes_local',
+          columns: ['local_id'],
+          where: 'epc_tag = ? AND deleted_at IS NULL',
+          whereArgs: [normalizedEpc],
+          limit: 1,
+        );
+        if (duplicateBox.isNotEmpty) {
+          throw Exception('This EPC tag already exists as a tagged box.');
+        }
+
+        final staleDeletedCopy = await txn.query(
+          'book_copies_local',
+          columns: ['local_id'],
+          where: 'epc_tag = ? AND deleted_at IS NOT NULL',
+          whereArgs: [normalizedEpc],
+          limit: 1,
+        );
+        if (staleDeletedCopy.isNotEmpty) {
+          final staleLocalId = staleDeletedCopy.first['local_id'] as String?;
+          if (staleLocalId != null && staleLocalId.trim().isNotEmpty) {
+            await txn.update(
+              'book_copies_local',
+              {
+                'epc_tag': '__DELETED__$staleLocalId',
+              },
+              where: 'local_id = ?',
+              whereArgs: [staleLocalId],
+            );
+          }
+        }
+
+        final staleDeletedBox = await txn.query(
+          'book_boxes_local',
+          columns: ['local_id'],
+          where: 'epc_tag = ? AND deleted_at IS NOT NULL',
+          whereArgs: [normalizedEpc],
+          limit: 1,
+        );
+        if (staleDeletedBox.isNotEmpty) {
+          final staleLocalId = staleDeletedBox.first['local_id'] as String?;
+          if (staleLocalId != null && staleLocalId.trim().isNotEmpty) {
+            await txn.update(
+              'book_boxes_local',
+              {
+                'epc_tag': '__DELETED__$staleLocalId',
+              },
+              where: 'local_id = ?',
+              whereArgs: [staleLocalId],
+            );
+          }
+        }
+
+        final existingBook = await txn.query(
+          'books_master_local',
+          where:
+              "title = ? AND coalesce(isbn, '') = coalesce(?, '') AND deleted_at IS NULL",
+          whereArgs: [title.trim(), isbn?.trim()],
+          limit: 1,
+        );
+
+        late final String bookLocalId;
+        late final String? bookRemoteId;
+
+        if (existingBook.isEmpty) {
+          bookLocalId = _uuid.v4();
+          bookRemoteId = null;
+          await txn.insert('books_master_local', {
+            'local_id': bookLocalId,
+            'remote_id': null,
+            'title': title.trim(),
+            'isbn': isbn?.trim(),
+            'category': category?.trim(),
+            'created_at': now,
+            'updated_at': now,
+            'deleted_at': null,
+            'sync_status': SyncStatus.pending.name,
+            'last_synced_at': null,
+            'device_id': deviceId,
+            'row_version': 1,
+          });
+
+          await _enqueue(
+            txn,
+            tableName: 'books_master',
+            action: 'upsert',
+            localId: bookLocalId,
+            remoteId: null,
+            payload: {
+              'title': title.trim(),
+              'isbn': isbn?.trim(),
+              'category': category?.trim(),
+              'created_at': now,
+            },
+            clientUpdatedAt: now,
+            rowVersion: 1,
+          );
+        } else {
+          final row = existingBook.first;
+          bookLocalId = row['local_id'] as String;
+          bookRemoteId = row['remote_id'] as String?;
+        }
+
+        final boxLocalId = _uuid.v4();
+        await txn.insert('book_boxes_local', {
+          'local_id': boxLocalId,
+          'remote_id': null,
+          'book_local_id': bookLocalId,
+          'book_remote_id': bookRemoteId,
+          'epc_tag': normalizedEpc,
+          'quantity': quantity,
+          'location': location?.trim(),
+          'created_at': now,
+          'updated_at': now,
+          'deleted_at': null,
+          'sync_status': SyncStatus.pending.name,
+          'last_synced_at': null,
+          'device_id': deviceId,
+          'row_version': 1,
+        });
+
+        await _enqueue(
+          txn,
+          tableName: 'book_boxes',
+          action: 'upsert',
+          localId: boxLocalId,
+          remoteId: null,
+          payload: {
+            'book_id': bookRemoteId,
+            'book_local_id': bookLocalId,
+            'epc_tag': normalizedEpc,
+            'quantity': quantity,
+            'location': location?.trim(),
+            'created_at': now,
+          },
+          clientUpdatedAt: now,
+          rowVersion: 1,
+        );
+      });
+    } on DatabaseException catch (error) {
+      final lower = error.toString().toLowerCase();
+      if (lower.contains('book_boxes_local.epc_tag') ||
+          lower.contains('idx_boxes_epc_tag') ||
+          lower.contains('book_copies_local.epc_tag') ||
+          lower.contains('idx_copies_epc_tag')) {
+        throw Exception(
+          'This EPC tag already exists. Delete the old record or use another EPC.',
         );
       }
       rethrow;
@@ -1457,10 +1676,13 @@ class LocalRepository {
         "SELECT COUNT(*) AS total FROM books_master_local WHERE sync_status = 'conflict' AND deleted_at IS NULL");
     final copies = await db.rawQuery(
         "SELECT COUNT(*) AS total FROM book_copies_local WHERE sync_status = 'conflict' AND deleted_at IS NULL");
+    final boxes = await db.rawQuery(
+        "SELECT COUNT(*) AS total FROM book_boxes_local WHERE sync_status = 'conflict' AND deleted_at IS NULL");
     final sales = await db.rawQuery(
         "SELECT COUNT(*) AS total FROM sales_local WHERE sync_status = 'conflict' AND deleted_at IS NULL");
     return ((books.first['total'] as num?) ?? 0).toInt() +
         ((copies.first['total'] as num?) ?? 0).toInt() +
+        ((boxes.first['total'] as num?) ?? 0).toInt() +
         ((sales.first['total'] as num?) ?? 0).toInt();
   }
 
@@ -1614,6 +1836,13 @@ class LocalRepository {
         }
       }
 
+      final boxes = (changes['book_boxes'] as List<dynamic>? ?? const []);
+      for (final row in boxes) {
+        if (row is Map<String, dynamic>) {
+          await _applyRemoteBox(txn, row);
+        }
+      }
+
       final sales = (changes['sales'] as List<dynamic>? ?? const []);
       for (final row in sales) {
         if (row is Map<String, dynamic>) {
@@ -1670,6 +1899,8 @@ class LocalRepository {
         return 'books_master_local';
       case 'book_copies':
         return 'book_copies_local';
+      case 'book_boxes':
+        return 'book_boxes_local';
       case 'sales':
         return 'sales_local';
       default:
@@ -1826,6 +2057,129 @@ class LocalRepository {
         'location': row['location'],
         'status': row['status'] ?? 'in_stock',
         'created_at': row['date_added'] ?? _now(),
+        'updated_at': row['updated_at'] ?? _now(),
+        'deleted_at': row['deleted_at'],
+        'sync_status': SyncStatus.synced.name,
+        'last_synced_at': _now(),
+        'device_id': row['device_id'] ?? deviceId,
+        'row_version': ((row['row_version'] as num?) ?? 1).toInt(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _applyRemoteBox(
+      Transaction txn, Map<String, dynamic> row) async {
+    final remoteId = (row['id'] as String?) ?? '';
+    if (remoteId.isEmpty) {
+      return;
+    }
+
+    final remoteBookId = (row['book_id'] as String?)?.trim();
+    final normalizedEpc = ((row['epc_tag'] as String?) ?? '').trim().toUpperCase();
+
+    Map<String, Object?>? existingRow;
+    final existingByRemote = await txn.query(
+      'book_boxes_local',
+      where: 'remote_id = ?',
+      whereArgs: [remoteId],
+      limit: 1,
+    );
+    if (existingByRemote.isNotEmpty) {
+      existingRow = existingByRemote.first;
+    } else if (normalizedEpc.isNotEmpty) {
+      final existingByEpc = await txn.query(
+        'book_boxes_local',
+        where: 'epc_tag = ?',
+        whereArgs: [normalizedEpc],
+        limit: 1,
+      );
+      if (existingByEpc.isNotEmpty) {
+        existingRow = existingByEpc.first;
+      }
+    }
+
+    final localId =
+        existingRow != null ? existingRow['local_id'] as String : _uuid.v4();
+
+    String bookLocalId =
+        (existingRow?['book_local_id'] as String?)?.trim() ?? '';
+
+    if (remoteBookId != null && remoteBookId.isNotEmpty) {
+      final bookRows = await txn.query(
+        'books_master_local',
+        where: 'remote_id = ?',
+        whereArgs: [remoteBookId],
+        limit: 1,
+      );
+      if (bookRows.isNotEmpty) {
+        bookLocalId = bookRows.first['local_id'] as String;
+      } else {
+        if (bookLocalId.isEmpty) {
+          bookLocalId = _uuid.v4();
+        }
+        await txn.insert(
+          'books_master_local',
+          {
+            'local_id': bookLocalId,
+            'remote_id': remoteBookId,
+            'title': 'Unknown (remote box)',
+            'isbn': null,
+            'category': null,
+            'created_at': _now(),
+            'updated_at': _now(),
+            'deleted_at': null,
+            'sync_status': SyncStatus.synced.name,
+            'last_synced_at': _now(),
+            'device_id': row['device_id'] ?? deviceId,
+            'row_version': 1,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    } else {
+      if (bookLocalId.isEmpty) {
+        bookLocalId = _uuid.v4();
+      }
+      final placeholderBook = await txn.query(
+        'books_master_local',
+        where: 'local_id = ?',
+        whereArgs: [bookLocalId],
+        limit: 1,
+      );
+      if (placeholderBook.isEmpty) {
+        await txn.insert(
+          'books_master_local',
+          {
+            'local_id': bookLocalId,
+            'remote_id': null,
+            'title': 'Unknown (remote box)',
+            'isbn': null,
+            'category': null,
+            'created_at': _now(),
+            'updated_at': _now(),
+            'deleted_at': null,
+            'sync_status': SyncStatus.synced.name,
+            'last_synced_at': _now(),
+            'device_id': row['device_id'] ?? deviceId,
+            'row_version': 1,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    }
+
+    await txn.insert(
+      'book_boxes_local',
+      {
+        'local_id': localId,
+        'remote_id': remoteId,
+        'book_local_id': bookLocalId,
+        'book_remote_id': remoteBookId,
+        'epc_tag': normalizedEpc,
+        'quantity': ((row['quantity'] as num?) ?? 1).toInt(),
+        'location': row['location'],
+        'created_at': row['created_at'] ?? _now(),
         'updated_at': row['updated_at'] ?? _now(),
         'deleted_at': row['deleted_at'],
         'sync_status': SyncStatus.synced.name,

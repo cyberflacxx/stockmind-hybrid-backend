@@ -290,6 +290,26 @@ class AppState extends ChangeNotifier {
     return result;
   }
 
+  Future<void> addBoxTag({
+    required String epcTag,
+    required String title,
+    required int quantity,
+    String? isbn,
+    String? category,
+    String? location,
+  }) async {
+    await _repository.createBoxTag(
+      epcTag: epcTag,
+      title: title,
+      quantity: quantity,
+      isbn: isbn,
+      category: category,
+      location: location,
+    );
+
+    await _runPostMutationSync();
+  }
+
   Future<void> completeSale({
     required String bookLocalId,
     required int quantity,

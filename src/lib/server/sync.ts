@@ -1,7 +1,7 @@
 ﻿import { createAdminClient } from '@/lib/server/supabase-admin';
 import { mirrorSoftDelete, mirrorUpsert } from '@/lib/server/mysql';
 
-export const SUPPORTED_TABLES = ['books_master', 'book_copies', 'sales'] as const;
+export const SUPPORTED_TABLES = ['books_master', 'book_copies', 'book_boxes', 'sales'] as const;
 export type SyncTable = (typeof SUPPORTED_TABLES)[number];
 
 export type SyncAction = 'upsert' | 'delete';
@@ -75,6 +75,16 @@ const MUTABLE_FIELDS: Record<SyncTable, string[]> = {
     'device_id',
     'last_modified_by',
   ],
+  book_boxes: [
+    'book_id',
+    'epc_tag',
+    'quantity',
+    'location',
+    'created_at',
+    'deleted_at',
+    'device_id',
+    'last_modified_by',
+  ],
   sales: [
     'copy_id',
     'book_id',
@@ -141,6 +151,21 @@ async function readBookCopyByEpc(epcTag: string) {
   return data as { id: string } | null;
 }
 
+async function readBookBoxByEpc(epcTag: string) {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from('book_boxes')
+    .select('id')
+    .eq('epc_tag', epcTag)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data as { id: string } | null;
+}
+
 async function applyUpsert(args: {
   op: SyncOperation;
   deviceId: string;
@@ -158,9 +183,50 @@ async function applyUpsert(args: {
       : '';
     if (epcCandidate) {
       payload.epc_tag = epcCandidate;
+      const existingBox = await readBookBoxByEpc(epcCandidate);
+      if (existingBox?.id) {
+        result.failed.push({
+          operation_id: op.operation_id,
+          table: op.table,
+          local_id: op.local_id,
+          remote_id: op.remote_id ?? null,
+          error: 'This EPC tag is already assigned to a tagged box.',
+        });
+        return;
+      }
       const existingCopy = await readBookCopyByEpc(epcCandidate);
       if (existingCopy?.id) {
         inferredRemoteId = existingCopy.id;
+      }
+    }
+
+    const currentBookId = payload.book_id;
+    if (!currentBookId && typeof payload.book_local_id === 'string') {
+      const resolved = localToRemote.books_master.get(payload.book_local_id);
+      if (resolved) {
+        payload.book_id = resolved;
+      }
+    }
+  } else if (op.table === 'book_boxes') {
+    const epcCandidate = typeof payload.epc_tag === 'string'
+      ? payload.epc_tag.trim().toUpperCase()
+      : '';
+    if (epcCandidate) {
+      payload.epc_tag = epcCandidate;
+      const existingCopy = await readBookCopyByEpc(epcCandidate);
+      if (existingCopy?.id) {
+        result.failed.push({
+          operation_id: op.operation_id,
+          table: op.table,
+          local_id: op.local_id,
+          remote_id: op.remote_id ?? null,
+          error: 'This EPC tag is already assigned to an individual copy.',
+        });
+        return;
+      }
+      const existingBox = await readBookBoxByEpc(epcCandidate);
+      if (existingBox?.id) {
+        inferredRemoteId = existingBox.id;
       }
     }
 
@@ -229,6 +295,9 @@ async function applyUpsert(args: {
   }
   if (!remoteVersion && op.table === 'book_copies' && !row.date_added) {
     row.date_added = nowIso;
+  }
+  if (!remoteVersion && op.table === 'book_boxes' && !row.created_at) {
+    row.created_at = nowIso;
   }
   if (!remoteVersion && op.table === 'sales' && !row.sold_at) {
     row.sold_at = nowIso;
@@ -334,7 +403,7 @@ async function applyDelete(args: {
     last_modified_by: deviceId,
     device_id: deviceId,
   };
-  if (op.table === 'book_copies') {
+  if (op.table === 'book_copies' || op.table === 'book_boxes') {
     updatePayload.epc_tag = `__DELETED__${remoteId}`;
   }
 
@@ -392,6 +461,7 @@ export async function processPush(deviceId: string, operations: SyncOperation[])
   const localToRemote: Record<SyncTable, Map<string, string>> = {
     books_master: new Map<string, string>(),
     book_copies: new Map<string, string>(),
+    book_boxes: new Map<string, string>(),
     sales: new Map<string, string>(),
   };
 

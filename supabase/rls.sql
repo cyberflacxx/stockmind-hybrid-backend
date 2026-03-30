@@ -11,6 +11,7 @@
 
 alter table books_master enable row level security;
 alter table book_copies enable row level security;
+alter table book_boxes enable row level security;
 alter table sales enable row level security;
 alter table app_accounts enable row level security;
 alter table password_reset_requests enable row level security;
@@ -20,6 +21,7 @@ grant usage on schema public to anon, authenticated, service_role;
 
 revoke all on table books_master from anon, authenticated;
 revoke all on table book_copies from anon, authenticated;
+revoke all on table book_boxes from anon, authenticated;
 revoke all on table sales from anon, authenticated;
 revoke all on table inventory_categories from anon, authenticated;
 revoke all on table inventory_locations from anon, authenticated;
@@ -28,12 +30,14 @@ revoke all on table password_reset_requests from anon, authenticated;
 
 grant select, insert on table books_master to anon, authenticated;
 grant select, insert on table book_copies to anon, authenticated;
+grant select, insert on table book_boxes to anon, authenticated;
 grant select on table sales to anon, authenticated;
 grant select on table inventory_categories to anon, authenticated;
 grant select on table inventory_locations to anon, authenticated;
 
 grant all privileges on table books_master to service_role;
 grant all privileges on table book_copies to service_role;
+grant all privileges on table book_boxes to service_role;
 grant all privileges on table sales to service_role;
 grant all privileges on table inventory_categories to service_role;
 grant all privileges on table inventory_locations to service_role;
@@ -72,6 +76,18 @@ drop policy if exists "copies_insert_legacy" on book_copies;
 drop policy if exists "copies_update_legacy" on book_copies;
 drop policy if exists "copies_delete_legacy" on book_copies;
 
+drop policy if exists "allow_select_book_boxes" on book_boxes;
+drop policy if exists "allow_insert_book_boxes" on book_boxes;
+drop policy if exists "allow_update_book_boxes" on book_boxes;
+drop policy if exists "allow_delete_book_boxes" on book_boxes;
+drop policy if exists "boxes_select_active" on book_boxes;
+drop policy if exists "boxes_insert_authenticated" on book_boxes;
+drop policy if exists "boxes_update_authenticated" on book_boxes;
+drop policy if exists "boxes_delete_authenticated" on book_boxes;
+drop policy if exists "boxes_insert_legacy" on book_boxes;
+drop policy if exists "boxes_update_legacy" on book_boxes;
+drop policy if exists "boxes_delete_legacy" on book_boxes;
+
 drop policy if exists "allow_select_sales" on sales;
 drop policy if exists "allow_insert_sales" on sales;
 drop policy if exists "allow_update_sales" on sales;
@@ -108,6 +124,19 @@ create policy "copies_select_active"
 
 create policy "copies_insert_legacy"
   on book_copies
+  for insert
+  to anon, authenticated
+  with check (deleted_at is null);
+
+-- book_boxes
+create policy "boxes_select_active"
+  on book_boxes
+  for select
+  to anon, authenticated
+  using (deleted_at is null);
+
+create policy "boxes_insert_legacy"
+  on book_boxes
   for insert
   to anon, authenticated
   with check (deleted_at is null);

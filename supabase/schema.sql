@@ -150,6 +150,35 @@ create index if not exists idx_book_copies_updated_at on book_copies(updated_at 
 create index if not exists idx_book_copies_deleted_at on book_copies(deleted_at);
 
 -- ------------------------------------------------------------
+-- book_boxes
+-- ------------------------------------------------------------
+create table if not exists book_boxes (
+  id               uuid primary key default uuid_generate_v4(),
+  book_id          uuid references books_master(id) on delete cascade,
+  epc_tag          text not null unique,
+  quantity         integer not null check (quantity > 0),
+  location         text,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  deleted_at       timestamptz,
+  last_synced_at   timestamptz,
+  last_modified_by text,
+  device_id        text,
+  row_version      bigint not null default 1
+);
+
+alter table book_boxes add column if not exists deleted_at timestamptz;
+alter table book_boxes add column if not exists last_synced_at timestamptz;
+alter table book_boxes add column if not exists last_modified_by text;
+alter table book_boxes add column if not exists device_id text;
+alter table book_boxes add column if not exists row_version bigint not null default 1;
+
+create index if not exists idx_book_boxes_epc on book_boxes(epc_tag);
+create index if not exists idx_book_boxes_book_id on book_boxes(book_id);
+create index if not exists idx_book_boxes_updated_at on book_boxes(updated_at desc);
+create index if not exists idx_book_boxes_deleted_at on book_boxes(deleted_at);
+
+-- ------------------------------------------------------------
 -- sales
 -- ------------------------------------------------------------
 create table if not exists sales (
@@ -231,6 +260,11 @@ create trigger book_copies_sync_fields
   before update on book_copies
   for each row execute function stockmind_set_sync_fields();
 
+drop trigger if exists book_boxes_sync_fields on book_boxes;
+create trigger book_boxes_sync_fields
+  before update on book_boxes
+  for each row execute function stockmind_set_sync_fields();
+
 drop trigger if exists sales_sync_fields on sales;
 create trigger sales_sync_fields
   before update on sales
@@ -268,6 +302,13 @@ begin
     where pubname = 'supabase_realtime' and tablename = 'book_copies'
   ) then
     alter publication supabase_realtime add table book_copies;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'book_boxes'
+  ) then
+    alter publication supabase_realtime add table book_boxes;
   end if;
 
   if not exists (

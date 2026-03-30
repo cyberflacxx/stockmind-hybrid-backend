@@ -15,10 +15,13 @@ import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 import StatusBadge from '@/components/StatusBadge';
 import { useSettings } from '@/hooks/useSettings';
-import { InventoryListRow } from '@/types';
+import { InventoryBoxListRow, InventoryListRow } from '@/types';
 
 interface InventoryResponse {
   items: InventoryListRow[];
+  box_items: InventoryBoxListRow[];
+  box_total: number;
+  box_quantity_total: number;
   total: number;
   page: number;
   page_size: number;
@@ -51,10 +54,13 @@ export default function InventoryPage() {
   const { categories, locations } = useSettings();
 
   const [items, setItems] = useState<InventoryListRow[]>([]);
+  const [boxItems, setBoxItems] = useState<InventoryBoxListRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [boxTotal, setBoxTotal] = useState(0);
+  const [boxQuantityTotal, setBoxQuantityTotal] = useState(0);
 
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'all' | 'in_stock' | 'checked_out' | 'lost'>('all');
@@ -95,6 +101,11 @@ export default function InventoryPage() {
       }
 
       setItems(Array.isArray(data.items) ? data.items : []);
+      setBoxItems(Array.isArray(data.box_items) ? data.box_items : []);
+      setBoxTotal(typeof data.box_total === 'number' ? data.box_total : 0);
+      setBoxQuantityTotal(
+        typeof data.box_quantity_total === 'number' ? data.box_quantity_total : 0
+      );
       setTotal(typeof data.total === 'number' ? data.total : 0);
       setTotalPages(typeof data.total_pages === 'number' ? Math.max(1, data.total_pages) : 1);
       setLastUpdated(new Date());
@@ -266,6 +277,19 @@ export default function InventoryPage() {
           </div>
         </section>
 
+        <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rk-card p-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Tagged boxes</p>
+            <div className="mt-3 text-3xl font-bold text-[#1f2937]">{loading ? '...' : boxTotal}</div>
+            <p className="mt-2 text-sm text-[#6b7280]">Box EPC tags linked to titles and shelves from mobile bulk box tagging.</p>
+          </div>
+          <div className="rk-card p-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Books inside boxes</p>
+            <div className="mt-3 text-3xl font-bold text-[#1f2937]">{loading ? '...' : boxQuantityTotal}</div>
+            <p className="mt-2 text-sm text-[#6b7280]">Sum of the recorded quantities across the currently filtered tagged boxes.</p>
+          </div>
+        </section>
+
         <section className="rk-surface rounded-[28px] overflow-hidden">
           <div className="flex items-center justify-between gap-3 border-b border-[#f3c6cc] px-5 py-4">
             <div>
@@ -362,6 +386,77 @@ export default function InventoryPage() {
                 Next
               </button>
             </div>
+          </div>
+        </section>
+
+        <section className="rk-surface rounded-[28px] overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-[#f3c6cc] px-5 py-4">
+            <div>
+              <h2 className="text-lg font-semibold text-[#1f2937]">Tagged box records</h2>
+              <p className="text-sm text-[#6b7280]">Bulk box tags created in the mobile app appear here with their recorded title, quantity, and shelf.</p>
+            </div>
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#fff0f2] px-3 py-1 text-xs font-semibold text-[#9f1027]">
+              <BookOpen size={13} />
+              Box tagging
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[980px] text-sm">
+              <thead className="bg-[#fff8f9]">
+                <tr className="border-b border-[#f3c6cc]">
+                  {['Title', 'ISBN', 'Category', 'Shelf', 'Box EPC', 'Quantity', 'Updated'].map((header) => (
+                    <th
+                      key={header}
+                      className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]"
+                    >
+                      {header}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 4 }).map((_, rowIndex) => (
+                    <tr key={rowIndex} className="border-b border-[#fdf0f2]">
+                      {Array.from({ length: 7 }).map((__, cellIndex) => (
+                        <td key={cellIndex} className="px-4 py-4">
+                          <div className="h-3.5 w-20 rounded bg-[#f7d8dd] animate-pulse" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                ) : boxItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-16 text-center text-sm text-[#6b7280]">
+                      No tagged boxes for the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  boxItems.map((item) => (
+                    <tr key={item.id} className="border-b border-[#fdf0f2] hover:bg-[#fff8f9] transition-colors">
+                      <td className="px-4 py-4 align-top">
+                        <div className="max-w-[240px] truncate font-semibold text-[#1f2937]">{item.book?.title ?? '-'}</div>
+                      </td>
+                      <td className="px-4 py-4 align-top font-mono text-xs text-[#6b7280]">{item.book?.isbn ?? '-'}</td>
+                      <td className="px-4 py-4 align-top text-[#374151]">{item.book?.category ?? '-'}</td>
+                      <td className="px-4 py-4 align-top">
+                        <span className="inline-flex rounded-full bg-[#fff0f2] px-2.5 py-1 text-xs font-semibold text-[#9f1027]">
+                          {item.location?.trim() || 'Unassigned'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <code className="rounded-lg bg-[#fff5f6] px-2 py-1 text-[11px] text-[#9f1027]">{item.epc_tag}</code>
+                      </td>
+                      <td className="px-4 py-4 align-top font-semibold text-[#1f2937]">{item.quantity}</td>
+                      <td className="px-4 py-4 align-top text-xs text-[#6b7280] whitespace-nowrap">
+                        {formatDateTime(item.updated_at)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </section>
 
