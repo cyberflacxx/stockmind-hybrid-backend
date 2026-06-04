@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { composeLocation, parseLocation, normalizeLocationType } from '@/lib/location';
 import { createAdminClient } from '@/lib/server/supabase-admin';
 import { normalizeReferenceName } from '@/lib/server/reference-data';
 
 export const runtime = 'nodejs';
 
-function normalizeKey(value: string): string {
-  return value.trim().toLowerCase();
+function usageKey(locationType: string | null, name: string | null): string | null {
+  const normalizedName = name?.trim();
+  if (!normalizedName) {
+    return null;
+  }
+  const normalizedType = normalizeLocationType(locationType) ?? 'shelf';
+  return `${normalizedType}::${normalizedName}`.toLowerCase();
 }
 
 export async function GET(req: NextRequest) {
@@ -23,10 +29,19 @@ export async function GET(req: NextRequest) {
       locationsQuery = locationsQuery.is('deleted_at', null);
     }
 
-    const [{ data: locations, error: locationsError }, { data: copies, error: copiesError }] = await Promise.all([
+    const [
+      { data: locations, error: locationsError },
+      { data: copies, error: copiesError },
+      { data: boxes, error: boxesError },
+    ] = await Promise.all([
       locationsQuery,
       supabase
         .from('book_copies')
+        .select('location')
+        .is('deleted_at', null)
+        .not('location', 'is', null),
+      supabase
+        .from('book_boxes')
         .select('location')
         .is('deleted_at', null)
         .not('location', 'is', null),
@@ -38,21 +53,39 @@ export async function GET(req: NextRequest) {
     if (copiesError) {
       return NextResponse.json({ error: copiesError.message }, { status: 500 });
     }
-
-    const usageMap = new Map<string, number>();
-    for (const row of copies ?? []) {
-      const raw = typeof row.location === 'string' ? row.location.trim() : '';
-      if (!raw) {
-        continue;
-      }
-      const key = normalizeKey(raw);
-      usageMap.set(key, (usageMap.get(key) ?? 0) + 1);
+    if (boxesError) {
+      return NextResponse.json({ error: boxesError.message }, { status: 500 });
     }
 
-    const items = (locations ?? []).map((row) => ({
-      ...row,
-      usage_count: usageMap.get(normalizeKey(row.name)) ?? 0,
-    }));
+    const usageMap = new Map<string, number>();
+    const countUsage = (row: { location?: unknown }) => {
+      const parsed = parseLocation({ location: row.location });
+      const key = usageKey(parsed.locationType, parsed.locationName);
+      if (!key) {
+        return;
+      }
+      usageMap.set(key, (usageMap.get(key) ?? 0) + 1);
+    };
+    for (const row of copies ?? []) {
+      countUsage(row);
+    }
+    for (const row of boxes ?? []) {
+      countUsage(row);
+    }
+
+    const items = (locations ?? []).map((row) => {
+      const parsedLocation = parseLocation({ location: row.name });
+      const key = usageKey(
+        parsedLocation.locationType,
+        parsedLocation.locationName ?? row.name
+      );
+      return {
+        ...row,
+        location_type: normalizeLocationType(parsedLocation.locationType) ?? 'shelf',
+        name: parsedLocation.locationName ?? row.name,
+        usage_count: key ? usageMap.get(key) ?? 0 : 0,
+      };
+    });
 
     return NextResponse.json({ items });
   } catch (error) {
@@ -63,18 +96,28 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json().catch(() => ({}))) as { name?: unknown };
+    const body = (await req.json().catch(() => ({}))) as {
+      name?: unknown;
+      location_type?: unknown;
+    };
     const name = normalizeReferenceName(body.name);
+    const locationType = normalizeLocationType(body.location_type) ?? 'shelf';
     if (!name) {
       return NextResponse.json({ error: 'Location name is required.' }, { status: 400 });
     }
+
+    const locationLabel = composeLocation({
+      locationType,
+      locationName: name,
+      fallbackLocation: name,
+    }) ?? name;
 
     const supabase = createAdminClient();
     const now = new Date().toISOString();
     const { data, error } = await supabase
       .from('inventory_locations')
       .insert({
-        name,
+        name: locationLabel,
         created_at: now,
         updated_at: now,
         deleted_at: null,
@@ -89,7 +132,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ item: { ...data, usage_count: 0 } }, { status: 201 });
+    const parsedDataLocation = parseLocation({ location: data.name });
+    return NextResponse.json(
+      {
+        item: {
+          ...data,
+          location_type: normalizeLocationType(parsedDataLocation.locationType) ?? 'shelf',
+          name: parsedDataLocation.locationName ?? data.name,
+          usage_count: 0,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to create location.';
     return NextResponse.json({ error: message }, { status: 500 });

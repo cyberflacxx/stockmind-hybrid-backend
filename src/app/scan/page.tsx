@@ -20,6 +20,7 @@ import {
 
 import CsvTitleAssist from '@/components/CsvTitleAssist';
 import StatusBadge from '@/components/StatusBadge';
+import { parseLocation } from '@/lib/location';
 import { createClient } from '@/lib/supabase/client';
 import { BookCopyWithMaster, CsvTitleCandidate } from '@/types';
 
@@ -193,6 +194,7 @@ function SingleMode({ onBack }: { onBack: () => void }) {
     setPhase('saving');
     setError('');
 
+    const parsedLocation = parseLocation({ location: form.location || null });
     const res = await fetch('/api/inventory/single', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -206,6 +208,8 @@ function SingleMode({ onBack }: { onBack: () => void }) {
         edition: form.edition || null,
         list_price: form.list_price ? Number(form.list_price) : null,
         location: form.location || null,
+        location_type: parsedLocation.locationType,
+        location_name: parsedLocation.locationName,
       }),
     });
 
@@ -372,12 +376,12 @@ function SingleMode({ onBack }: { onBack: () => void }) {
             </div>
 
             <div>
-              <label className="text-xs text-[#444] font-medium block mb-1.5">Location / Shelf</label>
+              <label className="text-xs text-[#444] font-medium block mb-1.5">Location</label>
               <input
                 type="text"
                 value={form.location}
                 onChange={(event) => setForm({ ...form, location: event.target.value })}
-                placeholder="e.g. Shelf A3"
+                placeholder="e.g. Warehouse: Main Warehouse"
                 className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-xl px-4 py-3 text-sm text-white placeholder-[#444] focus:outline-none focus:border-[#555]"
               />
             </div>

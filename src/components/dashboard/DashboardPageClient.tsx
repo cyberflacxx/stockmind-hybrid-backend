@@ -16,17 +16,16 @@ import DashboardAutoRefresh from '@/components/dashboard/DashboardAutoRefresh';
 import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 import StatusBadge from '@/components/StatusBadge';
-import { BookCopyWithMaster, Sale } from '@/types';
+import { parseLocation } from '@/lib/location';
+import { BookBoxWithMaster, BookCopyWithMaster, Sale } from '@/types';
 
 interface DashboardSummary {
-  totalCopies: number;
-  inStock: number;
-  checkedOut: number;
-  lost: number;
-  totalTitles: number;
+  totalBooks: number;
+  totalBoxes: number;
+  booksInBoxes: number;
+  booksOutsideBoxes: number;
   totalSales: number;
-  assignedShelves: number;
-  stockRate: number;
+  totalBooksLost: number;
 }
 
 interface TrendPoint {
@@ -82,31 +81,38 @@ function MetricCard({
 
 export default function DashboardPageClient({
   copies,
+  boxes,
   sales,
   error,
   lastUpdated,
 }: {
   copies: BookCopyWithMaster[];
+  boxes: BookBoxWithMaster[];
   sales: Sale[];
   error?: string;
   lastUpdated: string;
 }) {
   const summary: DashboardSummary = (() => {
-    const totalCopies = copies.length;
-    const checkedOut = copies.filter((row) => row.status === 'checked_out').length;
-    const lost = copies.filter((row) => row.status === 'lost').length;
-    const totalSales = checkedOut;
-    const inStock = Math.max(totalCopies - (lost + checkedOut), 0);
-    const totalTitles = new Set(copies.map((row) => row.book_id)).size;
-    const assignedShelves = new Set(
-      copies
-        .map((row) => row.location?.trim())
-        .filter((value): value is string => Boolean(value))
-        .map((value) => value.toLowerCase())
-    ).size;
-    const stockRate = totalCopies > 0 ? Math.round((inStock / totalCopies) * 100) : 0;
-    return { totalCopies, inStock, checkedOut, lost, totalTitles, totalSales, assignedShelves, stockRate };
+    const booksOutsideBoxes = copies.length;
+    const booksInBoxes = boxes.reduce((sum, row) => sum + Number(row.quantity ?? 0), 0);
+    const totalBooks = booksOutsideBoxes + booksInBoxes;
+    const totalBoxes = boxes.length;
+    const totalBooksLost = copies.filter((row) => row.status === 'lost').length;
+    const totalSales = sales.length;
+    return {
+      totalBooks,
+      totalBoxes,
+      booksInBoxes,
+      booksOutsideBoxes,
+      totalSales,
+      totalBooksLost,
+    };
   })();
+  const checkedOutBooks = copies.filter((row) => row.status === 'checked_out').length;
+  const inStockBooks = Math.max(
+    summary.totalBooks - checkedOutBooks - summary.totalBooksLost,
+    0
+  );
 
   const topCategories = (() => {
     const map = new Map<string, number>();
@@ -114,16 +120,34 @@ export default function DashboardPageClient({
       const key = row.books_master?.category?.trim() || 'Uncategorised';
       map.set(key, (map.get(key) ?? 0) + 1);
     }
+    for (const row of boxes) {
+      const key = row.books_master?.category?.trim() || 'Uncategorised';
+      map.set(key, (map.get(key) ?? 0) + Number(row.quantity ?? 0));
+    }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   })();
 
   const topLocations = (() => {
     const map = new Map<string, number>();
     for (const row of copies) {
-      const key = row.location?.trim() || 'Unassigned';
+      const parsed = parseLocation({
+        location: row.location,
+        locationType: row.location_type,
+        locationName: row.location_name,
+      });
+      const key = parsed.location?.trim() || 'Unassigned';
       map.set(key, (map.get(key) ?? 0) + 1);
     }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    for (const row of boxes) {
+      const parsed = parseLocation({
+        location: row.location,
+        locationType: row.location_type,
+        locationName: row.location_name,
+      });
+      const key = parsed.location?.trim() || 'Unassigned';
+      map.set(key, (map.get(key) ?? 0) + Number(row.quantity ?? 0));
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
   })();
 
   const trend: TrendPoint[] = (() => {
@@ -157,7 +181,7 @@ export default function DashboardPageClient({
       id: `inventory-${row.id}`,
       type: 'inventory' as const,
       title: row.books_master?.title ?? 'Unknown title',
-      subtitle: `${row.epc_tag} ${row.location ? `- ${row.location}` : '- no shelf assigned'}`,
+      subtitle: `${row.epc_tag} ${row.location ? `- ${row.location}` : '- no location assigned'}`,
       timestamp: row.updated_at,
       status: row.status,
     }));
@@ -195,7 +219,7 @@ export default function DashboardPageClient({
                 Live AIEC inventory analytics with the same accounts used on mobile.
               </h1>
               <p className="mt-3 max-w-2xl text-sm leading-6 text-[#6b7280] sm:text-base">
-                This web app reads the same book, shelf, sales, and user records as the mobile app. Shelf assignments
+                This web app reads the same book, location, sales, and user records as the mobile app. Location assignments
                 applied on the handheld flow surface here automatically, alongside stock health, sales activity, and
                 recent inventory changes.
               </p>
@@ -229,39 +253,46 @@ export default function DashboardPageClient({
           <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
         ) : null}
 
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <MetricCard
-            label="Total Copies"
-            value={summary.totalCopies}
-            hint={`${summary.totalTitles} titles tracked across the system`}
+            label="Total Books"
+            value={summary.totalBooks}
+            hint="Books in boxes plus books outside boxes"
             accent="text-[#1f2937]"
             icon={Boxes}
           />
           <MetricCard
-            label="Books In Stock"
-            value={summary.inStock}
-            hint={`${summary.stockRate}% of tracked copies remain after sold and lost books are removed`}
-            accent="text-emerald-600"
+            label="Total Boxes"
+            value={summary.totalBoxes}
+            hint="Tagged box units in inventory"
+            accent="text-[#9f1027]"
             icon={BookOpen}
           />
           <MetricCard
-            label="Books Sold"
+            label="Books In Boxes"
+            value={summary.booksInBoxes}
+            hint="Quantity represented by tagged boxes"
+            accent="text-[#c8102e]"
+            icon={Layers}
+          />
+          <MetricCard
+            label="Books Outside Boxes"
+            value={summary.booksOutsideBoxes}
+            hint="Individual tagged books not stored as boxes"
+            accent="text-[#1f2937]"
+            icon={BookCopy}
+          />
+          <MetricCard
+            label="Total Sales"
             value={summary.totalSales}
-            hint="Copies currently marked sold in the live system"
+            hint="Recorded sales transactions"
             accent="text-[#c8102e]"
             icon={ShoppingCart}
           />
           <MetricCard
-            label="Shelves Assigned"
-            value={summary.assignedShelves}
-            hint="Unique shelf locations currently assigned in the system"
-            accent="text-[#9f1027]"
-            icon={MapPin}
-          />
-          <MetricCard
-            label="Attention Needed"
-            value={summary.lost + summary.checkedOut}
-            hint={`${summary.lost} lost, ${summary.checkedOut} checked out`}
+            label="Total Books Lost"
+            value={summary.totalBooksLost}
+            hint="Books currently marked as lost"
             accent="text-amber-600"
             icon={TrendingUp}
           />
@@ -312,30 +343,36 @@ export default function DashboardPageClient({
                 <div className="flex h-4 w-full">
                   <div
                     className="bg-emerald-500"
-                    style={{ width: `${summary.totalCopies ? (summary.inStock / summary.totalCopies) * 100 : 0}%` }}
+                    style={{
+                      width: `${summary.totalBooks ? (inStockBooks / summary.totalBooks) * 100 : 0}%`,
+                    }}
                   />
                   <div
                     className="bg-amber-500"
-                    style={{ width: `${summary.totalCopies ? (summary.checkedOut / summary.totalCopies) * 100 : 0}%` }}
+                    style={{
+                      width: `${summary.totalBooks ? (checkedOutBooks / summary.totalBooks) * 100 : 0}%`,
+                    }}
                   />
                   <div
                     className="bg-[#c8102e]"
-                    style={{ width: `${summary.totalCopies ? (summary.lost / summary.totalCopies) * 100 : 0}%` }}
+                    style={{
+                      width: `${summary.totalBooks ? (summary.totalBooksLost / summary.totalBooks) * 100 : 0}%`,
+                    }}
                   />
                 </div>
               </div>
               <div className="mt-4 grid gap-3 text-sm text-[#374151]">
                 <div className="flex items-center justify-between rounded-2xl border border-[#dcfce7] bg-[#f0fdf4] px-3 py-2">
                   <span>In stock</span>
-                  <span className="font-semibold text-emerald-700">{summary.inStock}</span>
+                  <span className="font-semibold text-emerald-700">{inStockBooks}</span>
                 </div>
                 <div className="flex items-center justify-between rounded-2xl border border-[#fef3c7] bg-[#fffbeb] px-3 py-2">
                   <span>Checked out</span>
-                  <span className="font-semibold text-amber-700">{summary.checkedOut}</span>
+                  <span className="font-semibold text-amber-700">{checkedOutBooks}</span>
                 </div>
                 <div className="flex items-center justify-between rounded-2xl border border-[#f3c6cc] bg-[#fff0f2] px-3 py-2">
                   <span>Lost or missing</span>
-                  <span className="font-semibold text-[#9f1027]">{summary.lost}</span>
+                  <span className="font-semibold text-[#9f1027]">{summary.totalBooksLost}</span>
                 </div>
               </div>
             </div>
@@ -390,25 +427,25 @@ export default function DashboardPageClient({
           <div className="rk-surface rounded-[28px] p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold text-[#1f2937]">Top shelves and locations</h2>
-                <p className="text-sm text-[#6b7280]">Shelf assignments update automatically as tags are written on mobile.</p>
+                <h2 className="text-lg font-semibold text-[#1f2937]">Location Summary</h2>
+                <p className="text-sm text-[#6b7280]">Location assignments update automatically as tags are written on mobile.</p>
               </div>
               <MapPin size={18} className="text-[#c8102e]" />
             </div>
             <div className="mt-5 space-y-3">
               {topLocations.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#f3c6cc] bg-white px-4 py-6 text-sm text-[#6b7280]">
-                  No shelf assignments yet.
+                  No location assignments yet.
                 </div>
               ) : (
                 topLocations.map(([name, count]) => {
-                  const width = summary.totalCopies ? Math.max(8, (count / summary.totalCopies) * 100) : 0;
+                  const width = summary.totalBooks ? Math.max(8, (count / summary.totalBooks) * 100) : 0;
                   return (
                     <div key={name} className="rounded-2xl border border-[#f3c6cc] bg-white p-4">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-semibold text-[#1f2937]">{name}</span>
                         <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9f1027]">
-                          {count} copies
+                          {count} books
                         </span>
                       </div>
                       <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#fde7ea]">
@@ -436,13 +473,13 @@ export default function DashboardPageClient({
                 </div>
               ) : (
                 topCategories.map(([name, count]) => {
-                  const width = summary.totalCopies ? Math.max(8, (count / summary.totalCopies) * 100) : 0;
+                  const width = summary.totalBooks ? Math.max(8, (count / summary.totalBooks) * 100) : 0;
                   return (
                     <div key={name} className="rounded-2xl border border-[#f3c6cc] bg-white p-4">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-semibold text-[#1f2937]">{name}</span>
                         <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9f1027]">
-                          {count} copies
+                          {count} books
                         </span>
                       </div>
                       <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#fde7ea]">
@@ -471,7 +508,7 @@ export default function DashboardPageClient({
               <table className="min-w-full text-sm">
                 <thead>
                   <tr className="border-b border-[#f3c6cc]">
-                    {['Title', 'ISBN', 'Shelf', 'EPC', 'Status', 'Updated'].map((header) => (
+                    {['Title', 'ISBN', 'Location', 'EPC', 'Status', 'Updated'].map((header) => (
                       <th key={header} className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">
                         {header}
                       </th>

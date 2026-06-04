@@ -50,6 +50,8 @@ class BookCopyLocal {
     this.bookRemoteId,
     required this.epcTag,
     this.location,
+    this.locationType,
+    this.locationName,
     required this.status,
     required this.createdAt,
     required this.updatedAt,
@@ -66,6 +68,8 @@ class BookCopyLocal {
   final String? bookRemoteId;
   final String epcTag;
   final String? location;
+  final String? locationType;
+  final String? locationName;
   final String status;
   final String createdAt;
   final String updatedAt;
@@ -85,6 +89,8 @@ class BookBoxLocal {
     required this.epcTag,
     required this.quantity,
     this.location,
+    this.locationType,
+    this.locationName,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -101,6 +107,8 @@ class BookBoxLocal {
   final String epcTag;
   final int quantity;
   final String? location;
+  final String? locationType;
+  final String? locationName;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
@@ -123,6 +131,8 @@ class SaleLocal {
     this.isbn,
     this.category,
     this.location,
+    this.locationType,
+    this.locationName,
     required this.pricePaid,
     this.notes,
     required this.soldAt,
@@ -145,6 +155,8 @@ class SaleLocal {
   final String? isbn;
   final String? category;
   final String? location;
+  final String? locationType;
+  final String? locationName;
   final double pricePaid;
   final String? notes;
   final String soldAt;
@@ -167,7 +179,10 @@ class InventoryRow {
     this.isbn,
     this.category,
     this.location,
+    this.locationType,
+    this.locationName,
     required this.status,
+    required this.dateAdded,
     required this.updatedAt,
     required this.syncStatus,
   });
@@ -181,7 +196,10 @@ class InventoryRow {
   final String? isbn;
   final String? category;
   final String? location;
+  final String? locationType;
+  final String? locationName;
   final String status;
+  final String dateAdded;
   final String updatedAt;
   final SyncStatus syncStatus;
 }
@@ -198,6 +216,9 @@ class BoxInventoryRow {
     this.isbn,
     this.category,
     this.location,
+    this.locationType,
+    this.locationName,
+    required this.dateAdded,
     required this.updatedAt,
     required this.syncStatus,
   });
@@ -212,8 +233,25 @@ class BoxInventoryRow {
   final String? isbn;
   final String? category;
   final String? location;
+  final String? locationType;
+  final String? locationName;
+  final String dateAdded;
   final String updatedAt;
   final SyncStatus syncStatus;
+}
+
+class LocationSummaryRow {
+  const LocationSummaryRow({
+    required this.locationType,
+    required this.locationName,
+    required this.locationDisplay,
+    required this.totalBooks,
+  });
+
+  final String locationType;
+  final String locationName;
+  final String locationDisplay;
+  final int totalBooks;
 }
 
 class SyncQueueItem {

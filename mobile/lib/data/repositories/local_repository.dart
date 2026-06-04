@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/location/location_utils.dart';
 import '../local/local_database.dart';
 import '../models/sync_models.dart';
 
@@ -32,6 +33,8 @@ class CopySnapshot {
     required this.bookRemoteId,
     required this.epcTag,
     required this.location,
+    required this.locationType,
+    required this.locationName,
     required this.status,
     required this.createdAt,
     required this.updatedAt,
@@ -45,6 +48,8 @@ class CopySnapshot {
   final String? bookRemoteId;
   final String epcTag;
   final String? location;
+  final String? locationType;
+  final String? locationName;
   final String status;
   final String createdAt;
   final String updatedAt;
@@ -65,6 +70,8 @@ class SaleSnapshot {
     required this.isbn,
     required this.category,
     required this.location,
+    required this.locationType,
+    required this.locationName,
     required this.pricePaid,
     required this.notes,
     required this.soldAt,
@@ -84,6 +91,8 @@ class SaleSnapshot {
   final String? isbn;
   final String? category;
   final String? location;
+  final String? locationType;
+  final String? locationName;
   final double pricePaid;
   final String? notes;
   final String soldAt;
@@ -112,6 +121,23 @@ class LocalRepository {
   }
 
   String _now() => DateTime.now().toUtc().toIso8601String();
+
+  _LocationPayload _resolveLocationPayload({
+    String? location,
+    String? locationType,
+    String? locationName,
+  }) {
+    final parsed = parseLocation(
+      location: location,
+      locationType: locationType,
+      locationName: locationName,
+    );
+    return _LocationPayload(
+      location: parsed.location,
+      locationType: parsed.locationType,
+      locationName: parsed.locationName,
+    );
+  }
 
   Future<Map<String, dynamic>?> readAuthSession() async {
     final rows = await _database.query('auth_session',
@@ -172,7 +198,10 @@ class LocalRepository {
         c.book_remote_id AS book_remote_id,
         c.epc_tag,
         c.location,
+        c.location_type,
+        c.location_name,
         c.status,
+        c.created_at AS date_added,
         c.updated_at,
         c.sync_status,
         b.title,
@@ -197,7 +226,10 @@ class LocalRepository {
             isbn: row['isbn'] as String?,
             category: row['category'] as String?,
             location: row['location'] as String?,
+            locationType: row['location_type'] as String?,
+            locationName: row['location_name'] as String?,
             status: row['status'] as String,
+            dateAdded: row['date_added'] as String,
             updatedAt: row['updated_at'] as String,
             syncStatus: syncStatusFromDb(
                 (row['sync_status'] as String?) ?? SyncStatus.pending.name),
@@ -216,6 +248,78 @@ class LocalRepository {
               item.epcTag.toLowerCase().contains(query) ||
               (item.isbn?.toLowerCase().contains(query) ?? false) ||
               (item.category?.toLowerCase().contains(query) ?? false) ||
+              (item.locationType?.toLowerCase().contains(query) ?? false) ||
+              (item.locationName?.toLowerCase().contains(query) ?? false) ||
+              (item.location?.toLowerCase().contains(query) ?? false),
+        )
+        .toList();
+  }
+
+  Future<List<BoxInventoryRow>> listBoxInventory({String search = ''}) async {
+    final db = await _database.database;
+    final query = search.trim().toLowerCase();
+
+    final rows = await db.rawQuery(
+      '''
+      SELECT
+        x.local_id AS box_local_id,
+        x.remote_id AS box_remote_id,
+        x.book_local_id AS book_local_id,
+        x.book_remote_id AS book_remote_id,
+        x.epc_tag,
+        x.quantity,
+        x.location,
+        x.location_type,
+        x.location_name,
+        x.created_at AS date_added,
+        x.updated_at,
+        x.sync_status,
+        b.title,
+        b.isbn,
+        b.category
+      FROM book_boxes_local x
+      LEFT JOIN books_master_local b ON b.local_id = x.book_local_id
+      WHERE x.deleted_at IS NULL
+      ORDER BY x.updated_at DESC
+      ''',
+    );
+
+    final mapped = rows
+        .map(
+          (row) => BoxInventoryRow(
+            boxLocalId: row['box_local_id'] as String,
+            boxRemoteId: row['box_remote_id'] as String?,
+            bookLocalId: row['book_local_id'] as String,
+            bookRemoteId: row['book_remote_id'] as String?,
+            epcTag: row['epc_tag'] as String,
+            quantity: ((row['quantity'] as num?) ?? 1).toInt(),
+            title: (row['title'] as String?) ?? 'Unknown',
+            isbn: row['isbn'] as String?,
+            category: row['category'] as String?,
+            location: row['location'] as String?,
+            locationType: row['location_type'] as String?,
+            locationName: row['location_name'] as String?,
+            dateAdded: row['date_added'] as String,
+            updatedAt: row['updated_at'] as String,
+            syncStatus: syncStatusFromDb(
+                (row['sync_status'] as String?) ?? SyncStatus.pending.name),
+          ),
+        )
+        .toList();
+
+    if (query.isEmpty) {
+      return mapped;
+    }
+
+    return mapped
+        .where(
+          (item) =>
+              item.title.toLowerCase().contains(query) ||
+              item.epcTag.toLowerCase().contains(query) ||
+              (item.isbn?.toLowerCase().contains(query) ?? false) ||
+              (item.category?.toLowerCase().contains(query) ?? false) ||
+              (item.locationType?.toLowerCase().contains(query) ?? false) ||
+              (item.locationName?.toLowerCase().contains(query) ?? false) ||
               (item.location?.toLowerCase().contains(query) ?? false),
         )
         .toList();
@@ -248,6 +352,8 @@ class LocalRepository {
             isbn: row['isbn'] as String?,
             category: row['category'] as String?,
             location: row['location'] as String?,
+            locationType: row['location_type'] as String?,
+            locationName: row['location_name'] as String?,
             pricePaid: ((row['price_paid'] as num?) ?? 0).toDouble(),
             notes: row['notes'] as String?,
             soldAt: row['sold_at'] as String,
@@ -265,9 +371,15 @@ class LocalRepository {
 
   Future<Map<String, num>> summary() async {
     final inventory = await listInventory();
+    final boxes = await listBoxInventory();
     final sales = await listSales(limit: 2000);
 
     final totalCopies = inventory.length;
+    final totalBoxes = boxes.length;
+    final booksInBoxes =
+        boxes.fold<int>(0, (sum, item) => sum + item.quantity);
+    final booksOutsideBoxes = totalCopies;
+    final totalBooks = booksOutsideBoxes + booksInBoxes;
     final inStock = inventory.where((item) => item.status == 'in_stock').length;
     final checkedOut =
         inventory.where((item) => item.status == 'checked_out').length;
@@ -278,12 +390,92 @@ class LocalRepository {
 
     return {
       'total_copies': totalCopies,
+      'total_boxes': totalBoxes,
+      'books_in_boxes': booksInBoxes,
+      'books_outside_boxes': booksOutsideBoxes,
+      'total_books': totalBooks,
       'in_stock': inStock,
       'checked_out': checkedOut,
       'lost': lost,
+      'total_books_lost': lost,
       'total_sales': totalSales,
       'total_revenue': totalRevenue,
     };
+  }
+
+  Future<List<LocationSummaryRow>> locationSummary() async {
+    final inventory = await listInventory();
+    final boxes = await listBoxInventory();
+
+    final bucket = <String, int>{};
+    final labels = <String, String>{};
+    final names = <String, String>{};
+    final types = <String, String>{};
+
+    void push({
+      required String? location,
+      required String? locationType,
+      required String? locationName,
+      required int books,
+    }) {
+      if (books <= 0) {
+        return;
+      }
+      final parsed = parseLocation(
+        location: location,
+        locationType: locationType,
+        locationName: locationName,
+      );
+      final effectiveName = (parsed.locationName ?? '').trim();
+      if (effectiveName.isEmpty) {
+        return;
+      }
+      final effectiveType = normalizeLocationType(parsed.locationType) ?? kLocationTypeShelf;
+      final key = '$effectiveType::$effectiveName'.toLowerCase();
+      bucket[key] = (bucket[key] ?? 0) + books;
+      labels[key] = parsed.location ?? '${locationTypeLabel(effectiveType)}: $effectiveName';
+      names[key] = effectiveName;
+      types[key] = effectiveType;
+    }
+
+    for (final row in inventory) {
+      push(
+        location: row.location,
+        locationType: row.locationType,
+        locationName: row.locationName,
+        books: 1,
+      );
+    }
+    for (final row in boxes) {
+      push(
+        location: row.location,
+        locationType: row.locationType,
+        locationName: row.locationName,
+        books: row.quantity,
+      );
+    }
+
+    final result = bucket.entries
+        .map(
+          (entry) => LocationSummaryRow(
+            locationType: types[entry.key] ?? kLocationTypeShelf,
+            locationName: names[entry.key] ?? '',
+            locationDisplay: labels[entry.key] ?? '',
+            totalBooks: entry.value,
+          ),
+        )
+        .toList()
+      ..sort((a, b) {
+        final byType = locationTypeLabel(a.locationType)
+            .toLowerCase()
+            .compareTo(locationTypeLabel(b.locationType).toLowerCase());
+        if (byType != 0) {
+          return byType;
+        }
+        return a.locationName.toLowerCase().compareTo(b.locationName.toLowerCase());
+      });
+
+    return result;
   }
 
   Future<void> createSingleCopy({
@@ -292,6 +484,8 @@ class LocalRepository {
     String? isbn,
     String? category,
     String? location,
+    String? locationType,
+    String? locationName,
   }) async {
     final normalizedEpc = epcTag.trim().toUpperCase();
     if (normalizedEpc.isEmpty || title.trim().isEmpty) {
@@ -423,13 +617,20 @@ class LocalRepository {
         }
 
         final copyLocalId = _uuid.v4();
+        final locationPayload = _resolveLocationPayload(
+          location: location,
+          locationType: locationType,
+          locationName: locationName,
+        );
         await txn.insert('book_copies_local', {
           'local_id': copyLocalId,
           'remote_id': null,
           'book_local_id': bookLocalId,
           'book_remote_id': bookRemoteId,
           'epc_tag': normalizedEpc,
-          'location': location?.trim(),
+          'location': locationPayload.location,
+          'location_type': locationPayload.locationType,
+          'location_name': locationPayload.locationName,
           'status': 'in_stock',
           'created_at': now,
           'updated_at': now,
@@ -450,7 +651,9 @@ class LocalRepository {
             'book_id': bookRemoteId,
             'book_local_id': bookLocalId,
             'epc_tag': normalizedEpc,
-            'location': location?.trim(),
+            'location': locationPayload.location,
+            'location_type': locationPayload.locationType,
+            'location_name': locationPayload.locationName,
             'status': 'in_stock',
             'date_added': now,
           },
@@ -477,6 +680,8 @@ class LocalRepository {
     String? isbn,
     String? category,
     String? location,
+    String? locationType,
+    String? locationName,
   }) async {
     final normalizedEpc = epcTag.trim().toUpperCase();
     if (normalizedEpc.isEmpty || title.trim().isEmpty || quantity <= 0) {
@@ -608,6 +813,11 @@ class LocalRepository {
         }
 
         final boxLocalId = _uuid.v4();
+        final locationPayload = _resolveLocationPayload(
+          location: location,
+          locationType: locationType,
+          locationName: locationName,
+        );
         await txn.insert('book_boxes_local', {
           'local_id': boxLocalId,
           'remote_id': null,
@@ -615,7 +825,9 @@ class LocalRepository {
           'book_remote_id': bookRemoteId,
           'epc_tag': normalizedEpc,
           'quantity': quantity,
-          'location': location?.trim(),
+          'location': locationPayload.location,
+          'location_type': locationPayload.locationType,
+          'location_name': locationPayload.locationName,
           'created_at': now,
           'updated_at': now,
           'deleted_at': null,
@@ -636,7 +848,9 @@ class LocalRepository {
             'book_local_id': bookLocalId,
             'epc_tag': normalizedEpc,
             'quantity': quantity,
-            'location': location?.trim(),
+            'location': locationPayload.location,
+            'location_type': locationPayload.locationType,
+            'location_name': locationPayload.locationName,
             'created_at': now,
           },
           clientUpdatedAt: now,
@@ -662,6 +876,8 @@ class LocalRepository {
     String? isbn,
     String? category,
     String? location,
+    String? locationType,
+    String? locationName,
     required List<String> epcTags,
   }) async {
     final normalizedTags = <String>[];
@@ -696,6 +912,8 @@ class LocalRepository {
           isbn: isbn,
           category: category,
           location: location,
+          locationType: locationType,
+          locationName: locationName,
         );
         addedTags.add(epc);
       } catch (error) {
@@ -786,6 +1004,8 @@ class LocalRepository {
           'book_local_id': copy['book_local_id'],
           'epc_tag': copy['epc_tag'],
           'location': copy['location'],
+          'location_type': copy['location_type'],
+          'location_name': copy['location_name'],
           'status': 'checked_out',
           'date_added': copy['created_at'],
         },
@@ -806,6 +1026,8 @@ class LocalRepository {
         'isbn': book['isbn'],
         'category': book['category'],
         'location': copy['location'],
+        'location_type': copy['location_type'],
+        'location_name': copy['location_name'],
         'price_paid': pricePaid,
         'notes': notes?.trim(),
         'sold_at': now,
@@ -833,6 +1055,8 @@ class LocalRepository {
           'isbn': book['isbn'],
           'category': book['category'],
           'location': copy['location'],
+          'location_type': copy['location_type'],
+          'location_name': copy['location_name'],
           'price_paid': pricePaid,
           'notes': notes?.trim(),
           'sold_at': now,
@@ -914,6 +1138,8 @@ class LocalRepository {
             'book_local_id': copy['book_local_id'],
             'epc_tag': copy['epc_tag'],
             'location': copy['location'],
+            'location_type': copy['location_type'],
+            'location_name': copy['location_name'],
             'status': 'checked_out',
             'date_added': copy['created_at'],
           },
@@ -934,6 +1160,8 @@ class LocalRepository {
           'isbn': book['isbn'],
           'category': book['category'],
           'location': copy['location'],
+          'location_type': copy['location_type'],
+          'location_name': copy['location_name'],
           'price_paid': 0,
           'notes': notes?.trim(),
           'sold_at': now,
@@ -961,6 +1189,8 @@ class LocalRepository {
             'isbn': book['isbn'],
             'category': book['category'],
             'location': copy['location'],
+            'location_type': copy['location_type'],
+            'location_name': copy['location_name'],
             'price_paid': 0,
             'notes': notes?.trim(),
             'sold_at': now,
@@ -1066,6 +1296,8 @@ class LocalRepository {
             'book_local_id': copy['book_local_id'],
             'epc_tag': copy['epc_tag'],
             'location': copy['location'],
+            'location_type': copy['location_type'],
+            'location_name': copy['location_name'],
             'status': 'checked_out',
             'date_added': copy['created_at'],
           },
@@ -1086,6 +1318,8 @@ class LocalRepository {
           'isbn': book['isbn'],
           'category': book['category'],
           'location': copy['location'],
+          'location_type': copy['location_type'],
+          'location_name': copy['location_name'],
           'price_paid': 0,
           'notes': notes?.trim(),
           'sold_at': now,
@@ -1113,6 +1347,8 @@ class LocalRepository {
             'isbn': book['isbn'],
             'category': book['category'],
             'location': copy['location'],
+            'location_type': copy['location_type'],
+            'location_name': copy['location_name'],
             'price_paid': 0,
             'notes': notes?.trim(),
             'sold_at': now,
@@ -1201,6 +1437,8 @@ class LocalRepository {
             isbn: row['isbn'] as String?,
             category: row['category'] as String?,
             location: row['location'] as String?,
+            locationType: row['location_type'] as String?,
+            locationName: row['location_name'] as String?,
             pricePaid: ((row['price_paid'] as num?) ?? 0).toDouble(),
             notes: row['notes'] as String?,
             soldAt: (row['sold_at'] as String?) ?? _now(),
@@ -1290,6 +1528,8 @@ class LocalRepository {
       bookRemoteId: row['book_remote_id'] as String?,
       epcTag: (row['epc_tag'] as String? ?? '').trim().toUpperCase(),
       location: (row['location'] as String?)?.trim(),
+      locationType: (row['location_type'] as String?)?.trim(),
+      locationName: (row['location_name'] as String?)?.trim(),
       status: (row['status'] as String?) ?? 'in_stock',
       createdAt: (row['created_at'] as String?) ?? _now(),
       updatedAt: (row['updated_at'] as String?) ?? _now(),
@@ -1301,6 +1541,8 @@ class LocalRepository {
   Future<void> updateCopyLocation({
     required String copyLocalId,
     String? location,
+    String? locationType,
+    String? locationName,
   }) async {
     await _database.transaction((txn) async {
       final now = _now();
@@ -1316,14 +1558,18 @@ class LocalRepository {
 
       final row = rows.first;
       final nextVersion = ((row['row_version'] as num?) ?? 1).toInt() + 1;
-      final normalizedLocation = (location ?? '').trim();
-      final effectiveLocation =
-          normalizedLocation.isEmpty ? null : normalizedLocation;
+      final locationPayload = _resolveLocationPayload(
+        location: location,
+        locationType: locationType,
+        locationName: locationName,
+      );
 
       await txn.update(
         'book_copies_local',
         {
-          'location': effectiveLocation,
+          'location': locationPayload.location,
+          'location_type': locationPayload.locationType,
+          'location_name': locationPayload.locationName,
           'updated_at': now,
           'sync_status': SyncStatus.pending.name,
           'device_id': deviceId,
@@ -1343,7 +1589,9 @@ class LocalRepository {
           'book_id': row['book_remote_id'],
           'book_local_id': row['book_local_id'],
           'epc_tag': row['epc_tag'],
-          'location': effectiveLocation,
+          'location': locationPayload.location,
+          'location_type': locationPayload.locationType,
+          'location_name': locationPayload.locationName,
           'status': row['status'],
           'date_added': row['created_at'],
         },
@@ -1423,6 +1671,8 @@ class LocalRepository {
             'book_local_id': row['book_local_id'],
             'epc_tag': epcTag,
             'location': row['location'],
+            'location_type': row['location_type'],
+            'location_name': row['location_name'],
             'status': nextStatus,
             'date_added': row['created_at'],
           },
@@ -1466,8 +1716,11 @@ class LocalRepository {
           : snapshot.rowVersion;
       final nextVersion = currentVersion + 1;
 
-      final location = (snapshot.location ?? '').trim();
-      final effectiveLocation = location.isEmpty ? null : location;
+      final locationPayload = _resolveLocationPayload(
+        location: snapshot.location,
+        locationType: snapshot.locationType,
+        locationName: snapshot.locationName,
+      );
 
       if (existing.isEmpty) {
         await txn.insert(
@@ -1478,7 +1731,9 @@ class LocalRepository {
             'book_local_id': snapshot.bookLocalId,
             'book_remote_id': snapshot.bookRemoteId,
             'epc_tag': restoredEpc,
-            'location': effectiveLocation,
+            'location': locationPayload.location,
+            'location_type': locationPayload.locationType,
+            'location_name': locationPayload.locationName,
             'status': snapshot.status,
             'created_at': snapshot.createdAt,
             'updated_at': now,
@@ -1497,7 +1752,9 @@ class LocalRepository {
             'book_local_id': snapshot.bookLocalId,
             'book_remote_id': snapshot.bookRemoteId,
             'epc_tag': restoredEpc,
-            'location': effectiveLocation,
+            'location': locationPayload.location,
+            'location_type': locationPayload.locationType,
+            'location_name': locationPayload.locationName,
             'status': snapshot.status,
             'updated_at': now,
             'deleted_at': null,
@@ -1521,7 +1778,9 @@ class LocalRepository {
           'book_id': snapshot.bookRemoteId,
           'book_local_id': snapshot.bookLocalId,
           'epc_tag': restoredEpc,
-          'location': effectiveLocation,
+          'location': locationPayload.location,
+          'location_type': locationPayload.locationType,
+          'location_name': locationPayload.locationName,
           'status': snapshot.status,
           'date_added': snapshot.createdAt,
         },
@@ -1563,6 +1822,8 @@ class LocalRepository {
           'isbn': snapshot.isbn,
           'category': snapshot.category,
           'location': snapshot.location,
+          'location_type': snapshot.locationType,
+          'location_name': snapshot.locationName,
           'price_paid': snapshot.pricePaid,
           'notes': snapshot.notes,
           'sold_at': snapshot.soldAt,
@@ -1601,6 +1862,8 @@ class LocalRepository {
             'isbn': snapshot.isbn,
             'category': snapshot.category,
             'location': snapshot.location,
+            'location_type': snapshot.locationType,
+            'location_name': snapshot.locationName,
             'price_paid': snapshot.pricePaid,
             'notes': snapshot.notes,
             'sold_at': snapshot.soldAt,
@@ -1954,6 +2217,11 @@ class LocalRepository {
 
     final remoteBookId = (row['book_id'] as String?)?.trim();
     final normalizedEpc = ((row['epc_tag'] as String?) ?? '').trim().toUpperCase();
+    final locationPayload = _resolveLocationPayload(
+      location: row['location'] as String?,
+      locationType: row['location_type'] as String?,
+      locationName: row['location_name'] as String?,
+    );
 
     Map<String, Object?>? existingRow;
     final existingByRemote = await txn.query(
@@ -2054,7 +2322,9 @@ class LocalRepository {
         'book_local_id': bookLocalId,
         'book_remote_id': remoteBookId,
         'epc_tag': normalizedEpc,
-        'location': row['location'],
+        'location': locationPayload.location,
+        'location_type': locationPayload.locationType,
+        'location_name': locationPayload.locationName,
         'status': row['status'] ?? 'in_stock',
         'created_at': row['date_added'] ?? _now(),
         'updated_at': row['updated_at'] ?? _now(),
@@ -2077,6 +2347,11 @@ class LocalRepository {
 
     final remoteBookId = (row['book_id'] as String?)?.trim();
     final normalizedEpc = ((row['epc_tag'] as String?) ?? '').trim().toUpperCase();
+    final locationPayload = _resolveLocationPayload(
+      location: row['location'] as String?,
+      locationType: row['location_type'] as String?,
+      locationName: row['location_name'] as String?,
+    );
 
     Map<String, Object?>? existingRow;
     final existingByRemote = await txn.query(
@@ -2178,7 +2453,9 @@ class LocalRepository {
         'book_remote_id': remoteBookId,
         'epc_tag': normalizedEpc,
         'quantity': ((row['quantity'] as num?) ?? 1).toInt(),
-        'location': row['location'],
+        'location': locationPayload.location,
+        'location_type': locationPayload.locationType,
+        'location_name': locationPayload.locationName,
         'created_at': row['created_at'] ?? _now(),
         'updated_at': row['updated_at'] ?? _now(),
         'deleted_at': row['deleted_at'],
@@ -2200,6 +2477,11 @@ class LocalRepository {
 
     final remoteBookId = row['book_id'] as String?;
     final remoteCopyId = row['copy_id'] as String?;
+    final locationPayload = _resolveLocationPayload(
+      location: row['location'] as String?,
+      locationType: row['location_type'] as String?,
+      locationName: row['location_name'] as String?,
+    );
 
     String? bookLocalId;
     if (remoteBookId != null) {
@@ -2250,7 +2532,9 @@ class LocalRepository {
         'title': row['title'] ?? 'Unknown',
         'isbn': row['isbn'],
         'category': row['category'],
-        'location': row['location'],
+        'location': locationPayload.location,
+        'location_type': locationPayload.locationType,
+        'location_name': locationPayload.locationName,
         'price_paid': ((row['price_paid'] as num?) ?? 0).toDouble(),
         'notes': row['notes'],
         'sold_at': row['sold_at'] ?? _now(),
@@ -2264,4 +2548,16 @@ class LocalRepository {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
+}
+
+class _LocationPayload {
+  const _LocationPayload({
+    required this.location,
+    required this.locationType,
+    required this.locationName,
+  });
+
+  final String? location;
+  final String? locationType;
+  final String? locationName;
 }

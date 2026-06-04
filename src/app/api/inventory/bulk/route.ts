@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { parseLocation } from '@/lib/location';
 import { ensureReferenceName } from '@/lib/server/reference-data';
 import { createAdminClient } from '@/lib/server/supabase-admin';
 import {
@@ -17,6 +18,8 @@ interface BulkPayload {
   edition?: string | null;
   list_price?: number | string | null;
   location?: string | null;
+  location_type?: string | null;
+  location_name?: string | null;
   tags: string[];
 }
 
@@ -43,7 +46,11 @@ export async function POST(req: NextRequest) {
         : Number.isFinite(numericListPrice) && numericListPrice >= 0
           ? Math.round(numericListPrice * 100) / 100
           : null;
-    const location = normalizeOptionalText(payload.location, 120);
+    const parsedLocation = parseLocation({
+      location: normalizeOptionalText(payload.location, 120),
+      locationType: normalizeOptionalText(payload.location_type, 40),
+      locationName: normalizeOptionalText(payload.location_name, 120),
+    });
 
     const rawTags = Array.isArray(payload.tags) ? payload.tags : [];
     if (rawTags.length > 2000) {
@@ -104,6 +111,7 @@ export async function POST(req: NextRequest) {
     const { data: duplicates, error: duplicateError } = await supabase
       .from('book_copies')
       .select('epc_tag')
+      .is('deleted_at', null)
       .in('epc_tag', tags);
 
     if (duplicateError) {
@@ -111,6 +119,19 @@ export async function POST(req: NextRequest) {
     }
 
     const duplicateSet = new Set((duplicates ?? []).map((item) => item.epc_tag));
+    const { data: duplicateBoxes, error: duplicateBoxesError } = await supabase
+      .from('book_boxes')
+      .select('epc_tag')
+      .is('deleted_at', null)
+      .in('epc_tag', tags);
+
+    if (duplicateBoxesError) {
+      return NextResponse.json({ error: duplicateBoxesError.message }, { status: 500 });
+    }
+    for (const row of duplicateBoxes ?? []) {
+      duplicateSet.add(row.epc_tag);
+    }
+
     const newTags = tags.filter((tag) => !duplicateSet.has(tag));
 
     if (!newTags.length) {
@@ -126,7 +147,7 @@ export async function POST(req: NextRequest) {
     const rows = newTags.map((epc) => ({
       book_id: bookId,
       epc_tag: epc,
-      location,
+      location: parsedLocation.location,
       status: 'in_stock',
       date_added: now,
       updated_at: now,
@@ -140,7 +161,11 @@ export async function POST(req: NextRequest) {
 
     await Promise.all([
       ensureReferenceName('inventory_categories', category),
-      ensureReferenceName('inventory_locations', location),
+      ensureReferenceName(
+        'inventory_locations',
+        parsedLocation.locationName,
+        parsedLocation.locationType
+      ),
     ]);
 
     return NextResponse.json({

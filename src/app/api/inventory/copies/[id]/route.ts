@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { parseLocation } from '@/lib/location';
 import { normalizeDeleteMode, ensureReferenceName } from '@/lib/server/reference-data';
 import { createAdminClient } from '@/lib/server/supabase-admin';
 import { isUuid, normalizeEpc, normalizeOptionalText } from '@/lib/server/validation';
@@ -11,6 +12,8 @@ const VALID_STATUSES = new Set(['in_stock', 'checked_out', 'lost']);
 interface CopyPatchPayload {
   epc_tag?: unknown;
   location?: unknown;
+  location_type?: unknown;
+  location_name?: unknown;
   status?: unknown;
 }
 
@@ -31,7 +34,17 @@ export async function PATCH(
 
     const body = (await req.json().catch(() => ({}))) as CopyPatchPayload;
     const nextEpc = body.epc_tag === undefined ? undefined : normalizeEpc(body.epc_tag);
-    const nextLocation = body.location === undefined ? undefined : normalizeOptionalText(body.location, 120);
+    const hasLocationInput =
+      body.location !== undefined ||
+      body.location_type !== undefined ||
+      body.location_name !== undefined;
+    const nextLocation = hasLocationInput
+      ? parseLocation({
+          location: normalizeOptionalText(body.location, 120),
+          locationType: normalizeOptionalText(body.location_type, 40),
+          locationName: normalizeOptionalText(body.location_name, 120),
+        })
+      : undefined;
     const statusRaw = typeof body.status === 'string' ? body.status.trim().toLowerCase() : undefined;
     const nextStatus = statusRaw && VALID_STATUSES.has(statusRaw) ? statusRaw : undefined;
 
@@ -44,7 +57,11 @@ export async function PATCH(
     if (body.status !== undefined && !nextStatus) {
       return NextResponse.json({ error: 'Invalid status value.' }, { status: 400 });
     }
-    if (body.epc_tag === undefined && body.location === undefined && body.status === undefined) {
+    if (
+      body.epc_tag === undefined &&
+      !hasLocationInput &&
+      body.status === undefined
+    ) {
       return NextResponse.json({ error: 'No valid fields to update.' }, { status: 400 });
     }
 
@@ -78,6 +95,22 @@ export async function PATCH(
       if (duplicate) {
         return NextResponse.json({ error: 'Another copy already uses this EPC tag.' }, { status: 409 });
       }
+
+      const { data: duplicateBox, error: duplicateBoxError } = await supabase
+        .from('book_boxes')
+        .select('id')
+        .eq('epc_tag', nextEpc)
+        .is('deleted_at', null)
+        .maybeSingle();
+      if (duplicateBoxError) {
+        return NextResponse.json({ error: duplicateBoxError.message }, { status: 500 });
+      }
+      if (duplicateBox) {
+        return NextResponse.json(
+          { error: 'This EPC tag is already assigned to a tagged box.' },
+          { status: 409 }
+        );
+      }
     }
 
     const now = new Date().toISOString();
@@ -90,8 +123,8 @@ export async function PATCH(
     if (body.epc_tag !== undefined) {
       updatePayload.epc_tag = nextEpc;
     }
-    if (body.location !== undefined) {
-      updatePayload.location = nextLocation;
+    if (hasLocationInput) {
+      updatePayload.location = nextLocation?.location ?? null;
     }
     if (body.status !== undefined) {
       updatePayload.status = nextStatus;
@@ -108,8 +141,12 @@ export async function PATCH(
       return NextResponse.json({ error: updateError.message }, { status: 500 });
     }
 
-    if (body.location !== undefined) {
-      await ensureReferenceName('inventory_locations', nextLocation);
+    if (hasLocationInput) {
+      await ensureReferenceName(
+        'inventory_locations',
+        nextLocation?.locationName ?? null,
+        nextLocation?.locationType ?? null
+      );
     }
 
     return NextResponse.json({ item: updated });

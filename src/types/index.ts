@@ -17,6 +17,8 @@ export interface BookCopy {
   book_id: string;
   epc_tag: string;
   location: string | null;
+  location_type: 'warehouse' | 'stock_room' | 'shelf' | null;
+  location_name: string | null;
   status: BookStatus;
   date_added: string;
   updated_at: string;
@@ -33,6 +35,8 @@ export interface BookBox {
   epc_tag: string;
   quantity: number;
   location: string | null;
+  location_type: 'warehouse' | 'stock_room' | 'shelf' | null;
+  location_name: string | null;
   created_at: string;
   updated_at: string;
   books_master?: BookMaster;
@@ -43,13 +47,12 @@ export interface BookBoxWithMaster extends BookBox {
 }
 
 export interface DashboardStats {
-  total_copies: number;
-  in_stock: number;
-  checked_out: number;
-  lost: number;
-  total_titles: number;
+  total_books: number;
+  total_boxes: number;
+  books_in_boxes: number;
+  books_outside_boxes: number;
   total_sales: number;
-  total_revenue: number;
+  total_books_lost: number;
 }
 
 export interface Sale {
@@ -61,6 +64,8 @@ export interface Sale {
   isbn: string | null;
   category: string | null;
   location: string | null;
+  location_type: 'warehouse' | 'stock_room' | 'shelf' | null;
+  location_name: string | null;
   price_paid: number;
   sold_at: string;
   notes: string | null;
@@ -77,6 +82,7 @@ export interface CategoryRecord {
 
 export interface LocationRecord {
   id: string;
+  location_type: 'warehouse' | 'stock_room' | 'shelf';
   name: string;
   created_at: string;
   updated_at: string;
@@ -89,6 +95,8 @@ export interface InventoryListRow {
   book_id: string;
   epc_tag: string;
   location: string | null;
+  location_type: 'warehouse' | 'stock_room' | 'shelf' | null;
+  location_name: string | null;
   status: BookStatus;
   date_added: string;
   updated_at: string;
@@ -102,6 +110,8 @@ export interface InventoryBoxListRow {
   epc_tag: string;
   quantity: number;
   location: string | null;
+  location_type: 'warehouse' | 'stock_room' | 'shelf' | null;
+  location_name: string | null;
   created_at: string;
   updated_at: string;
   row_version: number;

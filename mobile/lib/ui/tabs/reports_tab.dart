@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/location/location_utils.dart';
 import '../../data/models/sync_models.dart';
 import '../../services/app_state.dart';
 import '../theme.dart';
@@ -24,6 +25,7 @@ class _ReportsTabState extends State<ReportsTab> {
   static const MethodChannel _filesChannel = MethodChannel('stockmind/files');
 
   late Future<Map<String, num>> _summaryFuture;
+  late Future<List<LocationSummaryRow>> _locationSummaryFuture;
   late Future<List<SaleLocal>> _salesFuture;
   bool _exporting = false;
   String? _exportMessage;
@@ -36,6 +38,7 @@ class _ReportsTabState extends State<ReportsTab> {
 
   void _reload() {
     _summaryFuture = widget.appState.summary();
+    _locationSummaryFuture = widget.appState.locationSummary();
     _salesFuture = widget.appState.sales(limit: 150);
   }
 
@@ -135,25 +138,40 @@ class _ReportsTabState extends State<ReportsTab> {
 
   Future<void> _exportInventoryCsv() async {
     final inventory = await widget.appState.inventory();
+    final boxes = await widget.appState.boxInventory();
     final rows = <List<dynamic>>[
       const <dynamic>[
-        'Date & Time',
+        'EPC Tag',
         'Title',
         'ISBN',
         'Category',
         'Location',
-        'EPC Tag',
+        'Type',
         'Status',
+        'Date Added',
       ],
       ...inventory.map(
         (item) => <dynamic>[
-          _formatDateTime(item.updatedAt),
+          item.epcTag,
           item.title,
           _safeCell(item.isbn),
           _safeCell(item.category),
           _safeCell(item.location),
-          item.epcTag,
+          'Shelved',
           item.status,
+          _formatDateTime(item.dateAdded),
+        ],
+      ),
+      ...boxes.map(
+        (item) => <dynamic>[
+          item.epcTag,
+          item.title,
+          _safeCell(item.isbn),
+          _safeCell(item.category),
+          _safeCell(item.location),
+          'Boxed',
+          'in_stock',
+          _formatDateTime(item.dateAdded),
         ],
       ),
     ];
@@ -164,6 +182,7 @@ class _ReportsTabState extends State<ReportsTab> {
   Future<void> _exportFullReportCsv() async {
     final sales = await widget.appState.sales(limit: 5000);
     final inventory = await widget.appState.inventory();
+    final boxes = await widget.appState.boxInventory();
 
     final rows = <List<dynamic>>[
       const <dynamic>[
@@ -193,13 +212,26 @@ class _ReportsTabState extends State<ReportsTab> {
       ...inventory.map(
         (item) => <dynamic>[
           'inventory',
-          _formatDateTime(item.updatedAt),
+          _formatDateTime(item.dateAdded),
           item.title,
           _safeCell(item.isbn),
           _safeCell(item.category),
           _safeCell(item.location),
           item.epcTag,
           item.status,
+          '',
+        ],
+      ),
+      ...boxes.map(
+        (item) => <dynamic>[
+          'inventory_box',
+          _formatDateTime(item.dateAdded),
+          item.title,
+          _safeCell(item.isbn),
+          _safeCell(item.category),
+          _safeCell(item.location),
+          item.epcTag,
+          'boxed_qty_${item.quantity}',
           '',
         ],
       ),
@@ -247,14 +279,18 @@ class _ReportsTabState extends State<ReportsTab> {
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          _metric('Total Copies',
-                              '${summary['total_copies'] ?? 0}', AppTheme.info),
-                          _metric('In Stock', '${summary['in_stock'] ?? 0}',
-                              AppTheme.success),
-                          _metric('Lost', '${summary['lost'] ?? 0}',
-                              AppTheme.danger),
-                          _metric('Sold', '${summary['total_sales'] ?? 0}',
-                              AppTheme.brandDark),
+                          _metric('Total Books',
+                              '${summary['total_books'] ?? 0}', AppTheme.info),
+                          _metric('Total Boxes',
+                              '${summary['total_boxes'] ?? 0}', AppTheme.success),
+                          _metric('Books In Boxes',
+                              '${summary['books_in_boxes'] ?? 0}', AppTheme.brandDark),
+                          _metric('Books Outside Boxes',
+                              '${summary['books_outside_boxes'] ?? 0}', AppTheme.warning),
+                          _metric('Total Sales',
+                              '${summary['total_sales'] ?? 0}', AppTheme.brand),
+                          _metric('Total Books Lost',
+                              '${summary['total_books_lost'] ?? 0}', AppTheme.danger),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -304,6 +340,74 @@ class _ReportsTabState extends State<ReportsTab> {
                           ),
                         ),
                       ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          FutureBuilder<List<LocationSummaryRow>>(
+            future: _locationSummaryFuture,
+            builder: (context, snapshot) {
+              final locations = snapshot.data ?? const <LocationSummaryRow>[];
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Location Summary',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.foreground,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Total books by structured location (includes books inside tagged boxes).',
+                        style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                      ),
+                      const SizedBox(height: 10),
+                      if (locations.isEmpty)
+                        const Text(
+                          'No location assignments yet.',
+                          style: TextStyle(color: AppTheme.muted),
+                        )
+                      else
+                        ...locations.map(
+                          (item) => Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppTheme.cardHover,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppTheme.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${locationTypeLabel(item.locationType)} - ${item.locationName}',
+                                    style: const TextStyle(
+                                      color: AppTheme.foreground,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${item.totalBooks} books',
+                                  style: const TextStyle(
+                                    color: AppTheme.brandDark,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

@@ -61,16 +61,21 @@ create index if not exists idx_inventory_categories_deleted_at on inventory_cate
 -- ------------------------------------------------------------
 create table if not exists inventory_locations (
   id               uuid primary key default uuid_generate_v4(),
+  location_type    text not null default 'shelf'
+                   check (location_type in ('warehouse','stock_room','shelf')),
   name             text not null,
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
   deleted_at       timestamptz
 );
 
-create unique index if not exists ux_inventory_locations_active_name
-  on inventory_locations(lower(name))
+alter table inventory_locations add column if not exists location_type text;
+
+create unique index if not exists ux_inventory_locations_active_type_name
+  on inventory_locations(lower(location_type), lower(name))
   where deleted_at is null;
 create index if not exists idx_inventory_locations_name on inventory_locations(name);
+create index if not exists idx_inventory_locations_type on inventory_locations(location_type);
 create index if not exists idx_inventory_locations_deleted_at on inventory_locations(deleted_at);
 
 -- ------------------------------------------------------------
@@ -127,6 +132,8 @@ create table if not exists book_copies (
   book_id          uuid references books_master(id) on delete cascade,
   epc_tag          text not null unique,
   location         text,
+  location_type    text check (location_type in ('warehouse','stock_room','shelf')),
+  location_name    text,
   status           text not null default 'in_stock'
                    check (status in ('in_stock','checked_out','lost')),
   date_added       timestamptz not null default now(),
@@ -143,6 +150,8 @@ alter table book_copies add column if not exists last_synced_at timestamptz;
 alter table book_copies add column if not exists last_modified_by text;
 alter table book_copies add column if not exists device_id text;
 alter table book_copies add column if not exists row_version bigint not null default 1;
+alter table book_copies add column if not exists location_type text;
+alter table book_copies add column if not exists location_name text;
 
 create index if not exists idx_book_copies_epc on book_copies(epc_tag);
 create index if not exists idx_book_copies_book_id on book_copies(book_id);
@@ -158,6 +167,8 @@ create table if not exists book_boxes (
   epc_tag          text not null unique,
   quantity         integer not null check (quantity > 0),
   location         text,
+  location_type    text check (location_type in ('warehouse','stock_room','shelf')),
+  location_name    text,
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
   deleted_at       timestamptz,
@@ -172,6 +183,8 @@ alter table book_boxes add column if not exists last_synced_at timestamptz;
 alter table book_boxes add column if not exists last_modified_by text;
 alter table book_boxes add column if not exists device_id text;
 alter table book_boxes add column if not exists row_version bigint not null default 1;
+alter table book_boxes add column if not exists location_type text;
+alter table book_boxes add column if not exists location_name text;
 
 create index if not exists idx_book_boxes_epc on book_boxes(epc_tag);
 create index if not exists idx_book_boxes_book_id on book_boxes(book_id);
@@ -190,6 +203,8 @@ create table if not exists sales (
   isbn             text,
   category         text,
   location         text,
+  location_type    text check (location_type in ('warehouse','stock_room','shelf')),
+  location_name    text,
   price_paid       numeric(10,2) not null default 0,
   sold_at          timestamptz not null default now(),
   notes            text,
@@ -207,6 +222,8 @@ alter table sales add column if not exists last_synced_at timestamptz;
 alter table sales add column if not exists last_modified_by text;
 alter table sales add column if not exists device_id text;
 alter table sales add column if not exists row_version bigint not null default 1;
+alter table sales add column if not exists location_type text;
+alter table sales add column if not exists location_name text;
 
 create index if not exists idx_sales_sold_at on sales(sold_at desc);
 create index if not exists idx_sales_book_id on sales(book_id);

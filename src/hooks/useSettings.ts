@@ -33,15 +33,16 @@ export function useSettings() {
   );
 
   const addLocation = useCallback(
-    (name: string) => {
-      void references.addLocation(name).catch(() => {});
+    (name: string, locationType?: string) => {
+      void references.addLocation(name, locationType).catch(() => {});
     },
     [references]
   );
 
   const removeLocation = useCallback(
     (name: string) => {
-      const match = references.locations.find((item) => normalize(item.name) === normalize(name));
+      const normalizedName = normalize(name.includes(':') ? name.split(':').slice(1).join(':') : name);
+      const match = references.locations.find((item) => normalize(item.name) === normalizedName);
       if (!match) {
         return;
       }

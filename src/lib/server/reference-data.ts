@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/server/supabase-admin';
+import { composeLocation } from '@/lib/location';
 import { normalizeOptionalText } from '@/lib/server/validation';
 
 export type ReferenceTable = 'inventory_categories' | 'inventory_locations';
@@ -9,7 +10,8 @@ export function normalizeReferenceName(value: unknown): string | null {
 
 export async function ensureReferenceName(
   table: ReferenceTable,
-  value: string | null | undefined
+  value: string | null | undefined,
+  locationType?: string | null
 ): Promise<void> {
   const normalized = normalizeReferenceName(value);
   if (!normalized) {
@@ -18,12 +20,20 @@ export async function ensureReferenceName(
 
   const supabase = createAdminClient();
   const now = new Date().toISOString();
-  const { error } = await supabase.from(table).insert({
-    name: normalized,
+  const locationValue =
+    table === 'inventory_locations'
+      ? composeLocation({ locationType, locationName: normalized, fallbackLocation: normalized }) ??
+        normalized
+      : normalized;
+
+  const row: Record<string, unknown> = {
+    name: locationValue,
     created_at: now,
     updated_at: now,
     deleted_at: null,
-  });
+  };
+
+  const { error } = await supabase.from(table).insert(row);
 
   if (error && error.code !== '23505') {
     throw new Error(error.message);

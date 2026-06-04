@@ -10,7 +10,7 @@ class LocalDatabase {
   static final LocalDatabase instance = LocalDatabase._();
 
   static const String _dbName = 'stockmind_mobile.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
 
   Database? _db;
 
@@ -76,6 +76,114 @@ class LocalDatabase {
             conflictAlgorithm: ConflictAlgorithm.ignore,
           );
         }
+        if (oldVersion < 4) {
+          await db.execute(
+              'ALTER TABLE book_copies_local ADD COLUMN location_type TEXT');
+          await db.execute(
+              'ALTER TABLE book_copies_local ADD COLUMN location_name TEXT');
+          await db.execute(
+              'ALTER TABLE book_boxes_local ADD COLUMN location_type TEXT');
+          await db.execute(
+              'ALTER TABLE book_boxes_local ADD COLUMN location_name TEXT');
+          await db.execute('ALTER TABLE sales_local ADD COLUMN location_type TEXT');
+          await db.execute('ALTER TABLE sales_local ADD COLUMN location_name TEXT');
+
+          await db.execute('''
+            UPDATE book_copies_local
+            SET location_name = trim(location)
+            WHERE coalesce(trim(location_name), '') = '' AND coalesce(trim(location), '') <> ''
+          ''');
+          await db.execute('''
+            UPDATE book_copies_local
+            SET location_type = 'warehouse',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND lower(trim(location)) LIKE 'warehouse:%'
+          ''');
+          await db.execute('''
+            UPDATE book_copies_local
+            SET location_type = 'stock_room',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND (
+              lower(trim(location)) LIKE 'stock room:%' OR
+              lower(trim(location)) LIKE 'stock_room:%'
+            )
+          ''');
+          await db.execute('''
+            UPDATE book_copies_local
+            SET location_type = 'shelf',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND lower(trim(location)) LIKE 'shelf:%'
+          ''');
+          await db.execute('''
+            UPDATE book_copies_local
+            SET location_type = 'shelf'
+            WHERE coalesce(trim(location_type), '') = '' AND coalesce(trim(location_name), '') <> ''
+          ''');
+
+          await db.execute('''
+            UPDATE book_boxes_local
+            SET location_name = trim(location)
+            WHERE coalesce(trim(location_name), '') = '' AND coalesce(trim(location), '') <> ''
+          ''');
+          await db.execute('''
+            UPDATE book_boxes_local
+            SET location_type = 'warehouse',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND lower(trim(location)) LIKE 'warehouse:%'
+          ''');
+          await db.execute('''
+            UPDATE book_boxes_local
+            SET location_type = 'stock_room',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND (
+              lower(trim(location)) LIKE 'stock room:%' OR
+              lower(trim(location)) LIKE 'stock_room:%'
+            )
+          ''');
+          await db.execute('''
+            UPDATE book_boxes_local
+            SET location_type = 'shelf',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND lower(trim(location)) LIKE 'shelf:%'
+          ''');
+          await db.execute('''
+            UPDATE book_boxes_local
+            SET location_type = 'shelf'
+            WHERE coalesce(trim(location_type), '') = '' AND coalesce(trim(location_name), '') <> ''
+          ''');
+
+          await db.execute('''
+            UPDATE sales_local
+            SET location_name = trim(location)
+            WHERE coalesce(trim(location_name), '') = '' AND coalesce(trim(location), '') <> ''
+          ''');
+          await db.execute('''
+            UPDATE sales_local
+            SET location_type = 'warehouse',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND lower(trim(location)) LIKE 'warehouse:%'
+          ''');
+          await db.execute('''
+            UPDATE sales_local
+            SET location_type = 'stock_room',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND (
+              lower(trim(location)) LIKE 'stock room:%' OR
+              lower(trim(location)) LIKE 'stock_room:%'
+            )
+          ''');
+          await db.execute('''
+            UPDATE sales_local
+            SET location_type = 'shelf',
+                location_name = trim(substr(location, instr(location, ':') + 1))
+            WHERE instr(location, ':') > 0 AND lower(trim(location)) LIKE 'shelf:%'
+          ''');
+          await db.execute('''
+            UPDATE sales_local
+            SET location_type = 'shelf'
+            WHERE coalesce(trim(location_type), '') = '' AND coalesce(trim(location_name), '') <> ''
+          ''');
+        }
       },
       onOpen: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
@@ -118,6 +226,8 @@ class LocalDatabase {
         book_remote_id TEXT,
         epc_tag TEXT NOT NULL,
         location TEXT,
+        location_type TEXT,
+        location_name TEXT,
         status TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -148,6 +258,8 @@ class LocalDatabase {
         epc_tag TEXT NOT NULL,
         quantity INTEGER NOT NULL,
         location TEXT,
+        location_type TEXT,
+        location_name TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
@@ -181,6 +293,8 @@ class LocalDatabase {
         isbn TEXT,
         category TEXT,
         location TEXT,
+        location_type TEXT,
+        location_name TEXT,
         price_paid REAL NOT NULL,
         notes TEXT,
         sold_at TEXT NOT NULL,

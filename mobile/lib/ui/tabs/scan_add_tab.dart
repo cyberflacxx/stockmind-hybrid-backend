@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/import/import_parser.dart';
+import '../../core/location/location_utils.dart';
 import '../../services/app_state.dart';
 import '../theme.dart';
 
@@ -49,6 +50,10 @@ class _ScanAddTabState extends State<ScanAddTab> {
   bool _bulkContinuousScanActive = false;
   final Set<String> _bulkDuplicateTags = <String>{};
   final Set<String> _existingInventoryEpcs = <String>{};
+  int _bulkNoNewScanRounds = 0;
+  bool _bulkAutoStopHandled = false;
+  static const int _bulkNoNewScanRoundsBeforeStop = 2;
+  String _locationTypeSelection = kLocationTypeShelf;
 
   final _epcController = TextEditingController();
   final _titleController = TextEditingController();
@@ -64,6 +69,11 @@ class _ScanAddTabState extends State<ScanAddTab> {
   final List<String> _bulkTags = [];
   Timer? _bulkInputDebounce;
   Timer? _bulkFocusKeepAlive;
+  Timer? _bulkRoundEvalTimer;
+  bool _bulkSawNewTagsInCurrentRound = false;
+  static const Duration _bulkRoundIdleWindow = Duration(milliseconds: 900);
+  static const Duration _bulkMinContinuousScanDuration = Duration(seconds: 10);
+  DateTime? _bulkContinuousScanStartedAt;
 
   @override
   void initState() {
@@ -84,6 +94,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
     _bulkInputFocusNode.dispose();
     _bulkInputDebounce?.cancel();
     _bulkFocusKeepAlive?.cancel();
+    _bulkRoundEvalTimer?.cancel();
     super.dispose();
   }
 
@@ -97,9 +108,25 @@ class _ScanAddTabState extends State<ScanAddTab> {
     setState(() => _booksLoading = true);
     try {
       final inventory = await widget.appState.inventory();
+      final boxes = await widget.appState.boxInventory();
       final byTitle = <String, Set<String>>{};
       final knownEpcs = <String>{};
       for (final row in inventory) {
+        final title = row.title.trim();
+        if (title.isEmpty) {
+          continue;
+        }
+        byTitle.putIfAbsent(title, () => <String>{});
+        final isbn = (row.isbn ?? '').trim();
+        if (isbn.isNotEmpty) {
+          byTitle[title]!.add(isbn);
+        }
+        final epc = row.epcTag.trim().toUpperCase();
+        if (epc.isNotEmpty) {
+          knownEpcs.add(epc);
+        }
+      }
+      for (final row in boxes) {
         final title = row.title.trim();
         if (title.isEmpty) {
           continue;
@@ -250,6 +277,14 @@ class _ScanAddTabState extends State<ScanAddTab> {
 
   String _resolvedCategory() {
     return _categoryController.text.trim();
+  }
+
+  ParsedLocation _resolvedLocation() {
+    return parseLocation(
+      locationType: _locationTypeSelection,
+      locationName: _locationController.text.trim(),
+      location: _locationController.text.trim(),
+    );
   }
 
   String _normalizeLookupKey(String raw) {
@@ -479,8 +514,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                             color: AppTheme.brand,
                                           )
                                         : null,
-                                    onTap: () =>
-                                        Navigator.of(sheetContext).pop(
+                                    onTap: () => Navigator.of(sheetContext).pop(
                                       entry.value,
                                     ),
                                   );
@@ -596,12 +630,15 @@ class _ScanAddTabState extends State<ScanAddTab> {
     });
 
     try {
+      final resolvedLocation = _resolvedLocation();
       await widget.appState.addSingleCopy(
         epcTag: _epcController.text,
         title: title,
         isbn: _isbnController.text.trim(),
         category: _resolvedCategory(),
-        location: _locationController.text,
+        location: resolvedLocation.location,
+        locationType: resolvedLocation.locationType,
+        locationName: resolvedLocation.locationName,
       );
 
       _epcController.clear();
@@ -636,12 +673,15 @@ class _ScanAddTabState extends State<ScanAddTab> {
     });
 
     try {
+      final resolvedLocation = _resolvedLocation();
       final duplicateTagsFromSession = <String>{..._bulkDuplicateTags};
       final result = await widget.appState.addBulkCopies(
         title: title,
         isbn: _isbnController.text.trim(),
         category: _resolvedCategory(),
-        location: _locationController.text,
+        location: resolvedLocation.location,
+        locationType: resolvedLocation.locationType,
+        locationName: resolvedLocation.locationName,
         epcTags: List<String>.from(_bulkTags),
       );
 
@@ -674,6 +714,8 @@ class _ScanAddTabState extends State<ScanAddTab> {
       }
       _message = 'Bulk add processed (${details.join(' | ')}).';
       _bulkContinuousScanActive = false;
+      _bulkNoNewScanRounds = 0;
+      _bulkAutoStopHandled = false;
       _bulkInputController.clear();
 
       if (result.addedCount > 0) {
@@ -701,7 +743,8 @@ class _ScanAddTabState extends State<ScanAddTab> {
     }
     if (quantity <= 0) {
       setState(() {
-        _message = 'Quantity of books in box must be a whole number greater than zero.';
+        _message =
+            'Quantity of books in box must be a whole number greater than zero.';
       });
       return;
     }
@@ -721,13 +764,16 @@ class _ScanAddTabState extends State<ScanAddTab> {
     });
 
     try {
+      final resolvedLocation = _resolvedLocation();
       await widget.appState.addBoxTag(
         epcTag: _epcController.text,
         title: title,
         quantity: quantity,
         isbn: _isbnController.text.trim(),
         category: _resolvedCategory(),
-        location: _locationController.text,
+        location: resolvedLocation.location,
+        locationType: resolvedLocation.locationType,
+        locationName: resolvedLocation.locationName,
       );
 
       _epcController.clear();
@@ -805,7 +851,18 @@ class _ScanAddTabState extends State<ScanAddTab> {
       } else {
         _message = '$added tag(s) captured.';
       }
+
+      if (_bulkContinuousScanActive) {
+        if (added > 0) {
+          _bulkSawNewTagsInCurrentRound = true;
+          _bulkAutoStopHandled = false;
+        }
+      }
     });
+
+    if (_bulkContinuousScanActive && keepFocusAfterConsume) {
+      _scheduleBulkRoundEvaluation();
+    }
 
     if (_bulkContinuousScanActive && keepFocusAfterConsume && mounted) {
       _requestBulkInputFocus();
@@ -816,35 +873,136 @@ class _ScanAddTabState extends State<ScanAddTab> {
     _consumeBulkInput();
   }
 
-  void _startBulkContinuousScan() {
-    if (!_applyScanRangeFromInput()) {
+  void _scheduleBulkRoundEvaluation() {
+    _bulkRoundEvalTimer?.cancel();
+    if (!_bulkContinuousScanActive) {
+      return;
+    }
+    _bulkRoundEvalTimer = Timer(_bulkRoundIdleWindow, _evaluateBulkRound);
+  }
+
+  void _evaluateBulkRound() {
+    if (!_bulkContinuousScanActive || !mounted) {
+      return;
+    }
+
+    final uniqueTotal = <String>{..._bulkTags, ..._bulkDuplicateTags}.length;
+    if (uniqueTotal == 0) {
+      _scheduleBulkRoundEvaluation();
+      return;
+    }
+
+    var shouldAutoStop = false;
+    setState(() {
+      if (_bulkSawNewTagsInCurrentRound) {
+        _bulkSawNewTagsInCurrentRound = false;
+        _bulkNoNewScanRounds = 0;
+      } else {
+        _bulkNoNewScanRounds += 1;
+        if (_bulkNoNewScanRounds >= _bulkNoNewScanRoundsBeforeStop &&
+            !_bulkAutoStopHandled) {
+          final startedAt = _bulkContinuousScanStartedAt;
+          final scanElapsed = startedAt == null
+              ? _bulkMinContinuousScanDuration
+              : DateTime.now().difference(startedAt);
+          if (scanElapsed >= _bulkMinContinuousScanDuration) {
+            _bulkAutoStopHandled = true;
+            shouldAutoStop = true;
+          }
+        }
+      }
+    });
+
+    if (shouldAutoStop) {
+      unawaited(_autoStopBulkContinuousScan());
+      return;
+    }
+
+    _scheduleBulkRoundEvaluation();
+  }
+
+  void _startBulkContinuousScan({bool autoStarted = false}) {
+    if (!_applyScanRangeFromInput(showError: !autoStarted)) {
       return;
     }
     _bulkInputDebounce?.cancel();
+    _bulkRoundEvalTimer?.cancel();
     setState(() {
       _bulkContinuousScanActive = true;
-      _message =
-          'Bulk continuous scan started. The app will keep capturing EPCs streamed into this field until you stop.';
+      _bulkNoNewScanRounds = 0;
+      _bulkAutoStopHandled = false;
+      _bulkSawNewTagsInCurrentRound = false;
+      _bulkContinuousScanStartedAt = DateTime.now();
+      _message = autoStarted
+          ? 'Continuous scan started from trigger input. Keep scanning until auto-stop confirms no new EPC tags.'
+          : 'Bulk continuous scan started. Pull the trigger once and scanning will auto-stop after repeated scans with no new EPC tags.';
     });
     _startBulkFocusKeepAlive();
     _requestBulkInputFocus();
+    _scheduleBulkRoundEvaluation();
   }
 
   void _stopBulkContinuousScan({bool preserveMessage = true}) {
     _bulkInputDebounce?.cancel();
+    _bulkRoundEvalTimer?.cancel();
     if (_bulkInputController.text.trim().isNotEmpty) {
       _consumeBulkInput(keepFocusAfterConsume: false);
     }
     _bulkFocusKeepAlive?.cancel();
     setState(() {
       _bulkContinuousScanActive = false;
+      _bulkNoNewScanRounds = 0;
+      _bulkSawNewTagsInCurrentRound = false;
+      _bulkContinuousScanStartedAt = null;
       if (preserveMessage) {
         _message = 'Bulk continuous scan stopped.';
       }
     });
   }
 
+  Future<void> _autoStopBulkContinuousScan() async {
+    if (!_bulkContinuousScanActive) {
+      return;
+    }
+    _stopBulkContinuousScan(preserveMessage: false);
+    final uniqueTotal = <String>{..._bulkTags, ..._bulkDuplicateTags}.length;
+    if (!mounted) {
+      return;
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Scan Complete'),
+        content: Text(
+          'No new EPC tags were found in repeated scans. '
+          'Total unique tags scanned: $uniqueTotal.',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _message =
+          'Continuous scan auto-stopped. Unique tags scanned: $uniqueTotal.';
+    });
+  }
+
   void _maybeConsumeBulkScanInput(String value) {
+    if (!_bulkContinuousScanActive &&
+        _bulk &&
+        _bulkEntryMode == _BulkEntryMode.copies &&
+        value.trim().isNotEmpty) {
+      _startBulkContinuousScan(autoStarted: true);
+    }
     if (!_bulkContinuousScanActive) {
       return;
     }
@@ -934,8 +1092,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
     )
         ? (_titleSelection ?? _manualTitleValue)
         : _manualTitleValue;
-    final titleIsManual =
-        selectedTitleValue == _manualTitleValue;
+    final titleIsManual = selectedTitleValue == _manualTitleValue;
     final isSingleReady =
         _epcController.text.trim().isNotEmpty && _resolvedTitle().isNotEmpty;
     final isBulkReady = _resolvedTitle().isNotEmpty && _bulkTags.isNotEmpty;
@@ -980,15 +1137,15 @@ class _ScanAddTabState extends State<ScanAddTab> {
                     ),
                   ],
                   selected: {_bulk},
-                    onSelectionChanged: (value) {
-                      final nextBulk = value.first;
-                      if (!nextBulk && _bulkContinuousScanActive) {
-                        _stopBulkContinuousScan(preserveMessage: false);
-                      }
+                  onSelectionChanged: (value) {
+                    final nextBulk = value.first;
+                    if (!nextBulk && _bulkContinuousScanActive) {
+                      _stopBulkContinuousScan(preserveMessage: false);
+                    }
                     setState(() {
-                        _bulk = nextBulk;
-                      });
-                    },
+                      _bulk = nextBulk;
+                    });
+                  },
                 ),
                 if (_bulk) ...[
                   const SizedBox(height: 12),
@@ -997,7 +1154,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                       ButtonSegment<_BulkEntryMode>(
                         value: _BulkEntryMode.copies,
                         icon: Icon(Icons.layers_outlined),
-                        label: Text('Bulk Copies'),
+                        label: Text('Bulk Singles'),
                       ),
                       ButtonSegment<_BulkEntryMode>(
                         value: _BulkEntryMode.box,
@@ -1119,8 +1276,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                           ),
                           const SizedBox(width: 8),
                           OutlinedButton.icon(
-                            onPressed:
-                                _booksLoading ? null : _openTitleSearch,
+                            onPressed: _booksLoading ? null : _openTitleSearch,
                             icon: const Icon(Icons.search_rounded),
                             label: const Text('Search'),
                           ),
@@ -1278,10 +1434,45 @@ class _ScanAddTabState extends State<ScanAddTab> {
                   ),
                 ),
                 const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _locationTypeSelection,
+                  decoration: const InputDecoration(
+                    labelText: 'Location Type',
+                  ),
+                  items: const [
+                    DropdownMenuItem<String>(
+                      value: kLocationTypeWarehouse,
+                      child: Text('Warehouse'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: kLocationTypeStockRoom,
+                      child: Text('Stock Room'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: kLocationTypeShelf,
+                      child: Text('Shelf'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) {
+                      return;
+                    }
+                    setState(() {
+                      _locationTypeSelection = value;
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _locationController,
-                  decoration:
-                      const InputDecoration(labelText: 'Location / Shelf'),
+                  decoration: InputDecoration(
+                    labelText: 'Location Name',
+                    hintText: _locationTypeSelection == kLocationTypeWarehouse
+                        ? 'e.g. Main Warehouse'
+                        : _locationTypeSelection == kLocationTypeStockRoom
+                            ? 'e.g. Room A'
+                            : 'e.g. Shelf B2',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Container(
@@ -1343,20 +1534,20 @@ class _ScanAddTabState extends State<ScanAddTab> {
                 ),
                 const SizedBox(height: 14),
                 if (!_bulk)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _epcController,
-                          decoration: const InputDecoration(
-                            labelText: 'EPC Tag *',
-                            hintText: 'Scan or type EPC tag',
-                          ),
-                          onChanged: (_) => setState(() {}),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isCompact = constraints.maxWidth < 430;
+
+                      final epcField = TextField(
+                        controller: _epcController,
+                        decoration: const InputDecoration(
+                          labelText: 'EPC Tag *',
+                          hintText: 'Scan or type EPC tag',
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      ElevatedButton.icon(
+                        onChanged: (_) => setState(() {}),
+                      );
+
+                      final scanButton = ElevatedButton.icon(
                         onPressed: () {
                           _epcController.text =
                               _epcController.text.trim().toUpperCase();
@@ -1364,8 +1555,27 @@ class _ScanAddTabState extends State<ScanAddTab> {
                         },
                         icon: const Icon(Icons.qr_code_scanner_rounded),
                         label: const Text('Scan'),
-                      ),
-                    ],
+                      );
+
+                      if (!isCompact) {
+                        return Row(
+                          children: [
+                            Expanded(child: epcField),
+                            const SizedBox(width: 10),
+                            scanButton,
+                          ],
+                        );
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          epcField,
+                          const SizedBox(height: 8),
+                          scanButton,
+                        ],
+                      );
+                    },
                   ),
                 if (!_bulk && _epcController.text.trim().isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -1426,7 +1636,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                     decoration: const InputDecoration(
                                       labelText: 'EPC Tag',
                                       hintText:
-                                          'Pull the trigger once, let the reader stream tags, then press Stop Scan',
+                                          'Pull trigger once, keep scanning until auto-stop confirms no new EPC tags',
                                     ),
                                     onChanged: _maybeConsumeBulkScanInput,
                                     onSubmitted: (_) => _appendBulkTag(),
@@ -1461,7 +1671,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                                 decoration: const InputDecoration(
                                   labelText: 'EPC Tag',
                                   hintText:
-                                      'Pull the trigger once, let the reader stream tags, then press Stop Scan',
+                                      'Pull trigger once, keep scanning until auto-stop confirms no new EPC tags',
                                 ),
                                 onChanged: _maybeConsumeBulkScanInput,
                                 onSubmitted: (_) => _appendBulkTag(),
@@ -1503,7 +1713,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                       const SizedBox(height: 6),
                       Text(
                         _bulkContinuousScanActive
-                            ? 'Continuous scan is active. Once the reader starts streaming tags, the app will keep capturing them until you press Stop Scan.'
+                            ? 'Continuous scan is active. The app keeps collecting unique tags and auto-stops after repeated rounds with no new EPCs.'
                             : 'Continuous scan is stopped.',
                         style: const TextStyle(
                           color: AppTheme.muted,
@@ -1537,8 +1747,8 @@ class _ScanAddTabState extends State<ScanAddTab> {
                           decoration: BoxDecoration(
                             color: AppTheme.danger.withAlpha(12),
                             borderRadius: BorderRadius.circular(10),
-                            border:
-                                Border.all(color: AppTheme.danger.withAlpha(90)),
+                            border: Border.all(
+                                color: AppTheme.danger.withAlpha(90)),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1593,20 +1803,20 @@ class _ScanAddTabState extends State<ScanAddTab> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _epcController,
-                              decoration: const InputDecoration(
-                                labelText: 'Box EPC Tag *',
-                                hintText: 'Scan or type the box EPC tag',
-                              ),
-                              onChanged: (_) => setState(() {}),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isCompact = constraints.maxWidth < 430;
+
+                          final epcField = TextField(
+                            controller: _epcController,
+                            decoration: const InputDecoration(
+                              labelText: 'Box EPC Tag *',
+                              hintText: 'Scan or type the box EPC tag',
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          ElevatedButton.icon(
+                            onChanged: (_) => setState(() {}),
+                          );
+
+                          final scanButton = ElevatedButton.icon(
                             onPressed: () {
                               _epcController.text =
                                   _epcController.text.trim().toUpperCase();
@@ -1614,8 +1824,27 @@ class _ScanAddTabState extends State<ScanAddTab> {
                             },
                             icon: const Icon(Icons.qr_code_scanner_rounded),
                             label: const Text('Scan'),
-                          ),
-                        ],
+                          );
+
+                          if (!isCompact) {
+                            return Row(
+                              children: [
+                                Expanded(child: epcField),
+                                const SizedBox(width: 10),
+                                scanButton,
+                              ],
+                            );
+                          }
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              epcField,
+                              const SizedBox(height: 8),
+                              scanButton,
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -1670,7 +1899,7 @@ class _ScanAddTabState extends State<ScanAddTab> {
                       _bulk
                           ? (_bulkEntryMode == _BulkEntryMode.box
                               ? 'Save Box Tag'
-                              : 'Save Bulk Copies')
+                              : 'Save Bulk Singles')
                           : 'Save Single Copy',
                     ),
                   ),

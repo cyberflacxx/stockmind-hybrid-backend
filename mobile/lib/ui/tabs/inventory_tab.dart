@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/location/location_utils.dart';
 import '../../data/models/sync_models.dart';
 import '../../services/app_state.dart';
 import '../theme.dart';
@@ -26,12 +27,14 @@ class _InventoryTabState extends State<InventoryTab> {
 
   final _searchController = TextEditingController();
   late Future<List<InventoryRow>> _future;
+  late Future<List<BoxInventoryRow>> _boxesFuture;
   late Future<List<SaleLocal>> _salesFuture;
 
   @override
   void initState() {
     super.initState();
     _future = widget.appState.inventory();
+    _boxesFuture = widget.appState.boxInventory();
     _salesFuture = widget.appState.sales(limit: 5000);
   }
 
@@ -44,6 +47,7 @@ class _InventoryTabState extends State<InventoryTab> {
   void _reload() {
     setState(() {
       _future = widget.appState.inventory(search: _searchController.text);
+      _boxesFuture = widget.appState.boxInventory(search: _searchController.text);
       _salesFuture = widget.appState.sales(limit: 5000);
     });
   }
@@ -85,32 +89,83 @@ class _InventoryTabState extends State<InventoryTab> {
   }
 
   Future<void> _editLocation(InventoryRow item) async {
-    final controller = TextEditingController(text: item.location ?? '');
-    final value = await showDialog<String>(
+    final current = parseLocation(
+      location: item.location,
+      locationType: item.locationType,
+      locationName: item.locationName,
+    );
+    final nameController =
+        TextEditingController(text: current.locationName ?? '');
+    var selectedType = current.locationType ?? kLocationTypeShelf;
+
+    final value = await showDialog<_LocationEditValue>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit Shelf / Location'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Shelf / Location',
-            hintText: 'e.g. Shelf 2',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          title: const Text('Edit Location'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: selectedType,
+                decoration: const InputDecoration(labelText: 'Location Type'),
+                items: const [
+                  DropdownMenuItem<String>(
+                    value: kLocationTypeWarehouse,
+                    child: Text('Warehouse'),
+                  ),
+                  DropdownMenuItem<String>(
+                    value: kLocationTypeStockRoom,
+                    child: Text('Stock Room'),
+                  ),
+                  DropdownMenuItem<String>(
+                    value: kLocationTypeShelf,
+                    child: Text('Shelf'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value == null) {
+                    return;
+                  }
+                  setModalState(() {
+                    selectedType = value;
+                  });
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nameController,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Location Name',
+                  hintText: selectedType == kLocationTypeWarehouse
+                      ? 'e.g. Main Warehouse'
+                      : selectedType == kLocationTypeStockRoom
+                          ? 'e.g. Room A'
+                          : 'e.g. Shelf B2',
+                ),
+              ),
+            ],
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(
+                _LocationEditValue(
+                  locationType: selectedType,
+                  locationName: nameController.text.trim(),
+                ),
+              ),
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
-    controller.dispose();
+    nameController.dispose();
 
     if (value == null) {
       return;
@@ -118,16 +173,17 @@ class _InventoryTabState extends State<InventoryTab> {
 
     await widget.appState.updateCopyLocation(
       copyLocalId: item.copyLocalId,
-      location: value.isEmpty ? null : value,
+      locationType: value.locationName.isEmpty ? null : value.locationType,
+      locationName: value.locationName.isEmpty ? null : value.locationName,
     );
     _reload();
     if (!mounted) {
       return;
     }
     _showUndoSnackBar(
-      value.isEmpty
-          ? 'Shelf/location cleared.'
-          : 'Shelf/location updated to "$value".',
+      value.locationName.isEmpty
+          ? 'Location cleared.'
+          : 'Location updated to "${locationTypeLabel(value.locationType)}: ${value.locationName}".',
     );
   }
 
@@ -135,9 +191,9 @@ class _InventoryTabState extends State<InventoryTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Clear shelf/location?'),
+        title: const Text('Clear location?'),
         content: const Text(
-          'This removes shelf/location information for this copy.',
+          'This removes location information for this copy.',
         ),
         actions: [
           TextButton(
@@ -159,12 +215,14 @@ class _InventoryTabState extends State<InventoryTab> {
     await widget.appState.updateCopyLocation(
       copyLocalId: item.copyLocalId,
       location: null,
+      locationType: null,
+      locationName: null,
     );
     _reload();
     if (!mounted) {
       return;
     }
-    _showUndoSnackBar('Shelf/location cleared.');
+    _showUndoSnackBar('Location cleared.');
   }
 
   Future<void> _deleteCopy(InventoryRow item) async {
@@ -364,7 +422,7 @@ class _InventoryTabState extends State<InventoryTab> {
           ),
           const SizedBox(height: 12),
           FutureBuilder<List<dynamic>>(
-            future: Future.wait<dynamic>([_future, _salesFuture]),
+            future: Future.wait<dynamic>([_future, _boxesFuture, _salesFuture]),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return const Center(
@@ -391,10 +449,15 @@ class _InventoryTabState extends State<InventoryTab> {
                   ? (snapshot.data![0] as List<InventoryRow>? ??
                       const <InventoryRow>[])
                   : const <InventoryRow>[];
-              final sales = snapshot.data != null && snapshot.data!.length > 1
-                  ? (snapshot.data![1] as List<SaleLocal>? ?? const <SaleLocal>[])
+              final boxes = snapshot.data != null && snapshot.data!.length > 1
+                  ? (snapshot.data![1] as List<BoxInventoryRow>? ??
+                      const <BoxInventoryRow>[])
+                  : const <BoxInventoryRow>[];
+              final sales = snapshot.data != null && snapshot.data!.length > 2
+                  ? (snapshot.data![2] as List<SaleLocal>? ??
+                      const <SaleLocal>[])
                   : const <SaleLocal>[];
-              if (rows.isEmpty) {
+              if (rows.isEmpty && boxes.isEmpty) {
                 return const Card(
                   child: Padding(
                     padding: EdgeInsets.all(18),
@@ -404,8 +467,7 @@ class _InventoryTabState extends State<InventoryTab> {
               }
 
               final groups = _groupRows(rows, sales);
-              return Column(
-                children: groups.map((group) {
+              final copyCards = groups.map((group) {
                   final copyCount = group.items.length;
                   final syncSummary = <String>[
                     if ((group.syncCounts[SyncStatus.synced] ?? 0) > 0)
@@ -587,11 +649,11 @@ class _InventoryTabState extends State<InventoryTab> {
                                     itemBuilder: (context) => [
                                       const PopupMenuItem<_InventoryMenuAction>(
                                         value: _InventoryMenuAction.editLocation,
-                                        child: Text('Edit shelf/location'),
+                                        child: Text('Edit location'),
                                       ),
                                       const PopupMenuItem<_InventoryMenuAction>(
                                         value: _InventoryMenuAction.clearLocation,
-                                        child: Text('Clear shelf/location'),
+                                        child: Text('Clear location'),
                                       ),
                                       const PopupMenuDivider(),
                                       const PopupMenuItem<_InventoryMenuAction>(
@@ -612,11 +674,154 @@ class _InventoryTabState extends State<InventoryTab> {
                       }).toList(),
                     ),
                   );
-                }).toList(),
+                }).toList();
+
+              return Column(
+                children: [
+                  ...copyCards,
+                  if (boxes.isNotEmpty)
+                    _buildBoxSection(boxes),
+                ],
               );
             },
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildBoxSection(List<BoxInventoryRow> boxes) {
+    final grouped = <String, List<BoxInventoryRow>>{};
+    for (final item in boxes) {
+      final key = [
+        item.title.trim().toLowerCase(),
+        (item.isbn ?? '').trim().toLowerCase(),
+        (item.category ?? '').trim().toLowerCase(),
+      ].join('|');
+      grouped.putIfAbsent(key, () => <BoxInventoryRow>[]).add(item);
+    }
+
+    final groups = grouped.values.toList()
+      ..sort((a, b) =>
+          (a.first.title).toLowerCase().compareTo((b.first.title).toLowerCase()));
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        childrenPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        title: const Text(
+          'Tagged Boxes',
+          style: TextStyle(
+            color: AppTheme.foreground,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        subtitle: Text(
+          '${boxes.length} boxes | ${boxes.fold<int>(0, (sum, item) => sum + item.quantity)} books represented',
+          style: const TextStyle(
+            color: AppTheme.muted,
+            fontSize: 12,
+          ),
+        ),
+        children: groups.map((groupRows) {
+          final first = groupRows.first;
+          final totalBooks =
+              groupRows.fold<int>(0, (sum, item) => sum + item.quantity);
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppTheme.cardHover,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  first.title,
+                  style: const TextStyle(
+                    color: AppTheme.foreground,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${first.isbn?.trim().isNotEmpty == true ? 'ISBN ${first.isbn}' : 'No ISBN'} | ${first.category ?? 'No category'}',
+                  style: const TextStyle(
+                    color: AppTheme.muted,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Boxes: ${groupRows.length} | Books represented: $totalBooks',
+                  style: const TextStyle(
+                    color: AppTheme.brandDark,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...groupRows.map((item) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'EPC: ${item.epcTag}',
+                                  style: const TextStyle(
+                                    color: AppTheme.foreground,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Location: ${item.location ?? 'No location'}',
+                                  style: const TextStyle(
+                                    color: AppTheme.muted,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.info.withAlpha(18),
+                              borderRadius: BorderRadius.circular(999),
+                              border:
+                                  Border.all(color: AppTheme.info.withAlpha(80)),
+                            ),
+                            child: Text(
+                              'Qty ${item.quantity}',
+                              style: const TextStyle(
+                                color: AppTheme.info,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 10,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )),
+              ],
+            ),
+          );
+        }).toList(),
       ),
     );
   }
@@ -674,4 +879,14 @@ class _InventoryGroup {
   final List<String> locations;
   final int totalSales;
   final int inStockCount;
+}
+
+class _LocationEditValue {
+  const _LocationEditValue({
+    required this.locationType,
+    required this.locationName,
+  });
+
+  final String locationType;
+  final String locationName;
 }

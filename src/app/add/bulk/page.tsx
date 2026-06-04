@@ -21,6 +21,7 @@ import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 import SelectOrAdd from '@/components/SelectOrAdd';
 import { useSettings } from '@/hooks/useSettings';
+import { locationTypeLabel, parseLocation } from '@/lib/location';
 import { createClient } from '@/lib/supabase/client';
 import { CsvTitleCandidate } from '@/types';
 
@@ -32,6 +33,7 @@ interface BulkForm {
   publisher: string;
   edition: string;
   list_price: string;
+  location_type: 'warehouse' | 'stock_room' | 'shelf';
   location: string;
 }
 
@@ -51,6 +53,7 @@ const initialForm: BulkForm = {
   publisher: '',
   edition: '',
   list_price: '',
+  location_type: 'shelf',
   location: '',
 };
 
@@ -75,6 +78,7 @@ export default function BulkAddPage() {
   }, [phase]);
 
   const applyCsvCandidate = useCallback((candidate: CsvTitleCandidate) => {
+    const parsedLocation = parseLocation({ location: candidate.location });
     setForm((prev) => ({
       ...prev,
       title: candidate.title || prev.title,
@@ -84,7 +88,8 @@ export default function BulkAddPage() {
       publisher: candidate.publisher || prev.publisher,
       edition: candidate.edition || prev.edition,
       list_price: candidate.list_price || prev.list_price,
-      location: candidate.location || prev.location,
+      location_type: parsedLocation.locationType ?? prev.location_type,
+      location: parsedLocation.locationName || candidate.location || prev.location,
     }));
   }, []);
 
@@ -176,6 +181,8 @@ export default function BulkAddPage() {
         edition: form.edition || null,
         list_price: form.list_price ? Number(form.list_price) : null,
         location: form.location || null,
+        location_type: form.location_type,
+        location_name: form.location || null,
         tags: tags.map((tag) => tag.epc),
       }),
     });
@@ -294,16 +301,56 @@ export default function BulkAddPage() {
                 />
               </div>
 
+              <div>
+                <label className="text-xs text-[#555] font-medium block mb-1.5">Location Type</label>
+                <select
+                  value={form.location_type}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      location_type: event.target.value as BulkForm['location_type'],
+                    })
+                  }
+                  className="w-full bg-[#0d0d0d] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#555]"
+                >
+                  <option value="warehouse">Warehouse</option>
+                  <option value="stock_room">Stock Room</option>
+                  <option value="shelf">Shelf</option>
+                </select>
+              </div>
+
               <SelectOrAdd
-                label="Location / Shelf"
-                value={form.location}
-                onChange={(value) => setForm({ ...form, location: value === '__other__' ? '' : value })}
+                label="Location Name"
+                value={form.location ? `${locationTypeLabel(form.location_type)}: ${form.location}` : ''}
+                onChange={(value) => {
+                  if (value === '__other__') {
+                    setForm({ ...form, location: '' });
+                    return;
+                  }
+                  const parsed = value.includes(':')
+                    ? parseLocation({ location: value })
+                    : { locationType: form.location_type, locationName: value };
+                  setForm({
+                    ...form,
+                    location_type: parsed.locationType ?? form.location_type,
+                    location: parsed.locationName ?? value,
+                  });
+                }}
                 options={locations}
                 onAddNew={(value) => {
-                  addLocation(value);
-                  setForm((prev) => ({ ...prev, location: value }));
+                  const parsed = value.includes(':')
+                    ? parseLocation({ location: value })
+                    : { locationType: form.location_type, locationName: value };
+                  const locationName = parsed.locationName ?? value;
+                  const locationType = parsed.locationType ?? form.location_type;
+                  addLocation(locationName, locationType);
+                  setForm((prev) => ({
+                    ...prev,
+                    location_type: locationType,
+                    location: locationName,
+                  }));
                 }}
-                placeholder="Select location"
+                placeholder="Select location name"
               />
 
               <div className="grid grid-cols-2 gap-3">
@@ -373,8 +420,12 @@ export default function BulkAddPage() {
               <div>
                 <div className="text-white font-medium text-sm">{form.title}</div>
                 <div className="text-[#555] text-xs mt-0.5">
-                  {form.category && <span>{form.category} · </span>}
-                  {form.location && <span>{form.location}</span>}
+                  {form.category && <span>{form.category} | </span>}
+                  {form.location && (
+                    <span>
+                      {locationTypeLabel(form.location_type)}: {form.location}
+                    </span>
+                  )}
                 </div>
               </div>
               <button onClick={reset} className="text-xs text-[#444] hover:text-[#888] transition-colors">

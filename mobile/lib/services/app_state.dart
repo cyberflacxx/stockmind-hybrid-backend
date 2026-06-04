@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/config/app_config.dart';
+import '../core/location/location_utils.dart';
 import '../core/network/sync_api_client.dart';
 import '../core/sync/sync_state.dart';
 import '../data/models/sync_models.dart';
@@ -213,6 +214,14 @@ class AppState extends ChangeNotifier {
     return _repository.listInventory(search: search);
   }
 
+  Future<List<BoxInventoryRow>> boxInventory({String search = ''}) {
+    return _repository.listBoxInventory(search: search);
+  }
+
+  Future<List<LocationSummaryRow>> locationSummary() {
+    return _repository.locationSummary();
+  }
+
   Future<List<InventoryRow>> inStockCopies() {
     return _repository.listInStockCopies();
   }
@@ -259,6 +268,8 @@ class AppState extends ChangeNotifier {
     String? isbn,
     String? category,
     String? location,
+    String? locationType,
+    String? locationName,
   }) async {
     await _repository.createSingleCopy(
       epcTag: epcTag,
@@ -266,6 +277,8 @@ class AppState extends ChangeNotifier {
       isbn: isbn,
       category: category,
       location: location,
+      locationType: locationType,
+      locationName: locationName,
     );
 
     await _runPostMutationSync();
@@ -276,6 +289,8 @@ class AppState extends ChangeNotifier {
     String? isbn,
     String? category,
     String? location,
+    String? locationType,
+    String? locationName,
     required List<String> epcTags,
   }) async {
     final result = await _repository.createBulkCopies(
@@ -283,6 +298,8 @@ class AppState extends ChangeNotifier {
       isbn: isbn,
       category: category,
       location: location,
+      locationType: locationType,
+      locationName: locationName,
       epcTags: epcTags,
     );
 
@@ -297,6 +314,8 @@ class AppState extends ChangeNotifier {
     String? isbn,
     String? category,
     String? location,
+    String? locationType,
+    String? locationName,
   }) async {
     await _repository.createBoxTag(
       epcTag: epcTag,
@@ -305,6 +324,8 @@ class AppState extends ChangeNotifier {
       isbn: isbn,
       category: category,
       location: location,
+      locationType: locationType,
+      locationName: locationName,
     );
 
     await _runPostMutationSync();
@@ -339,6 +360,8 @@ class AppState extends ChangeNotifier {
   Future<void> updateCopyLocation({
     required String copyLocalId,
     String? location,
+    String? locationType,
+    String? locationName,
   }) async {
     final snapshot = await _repository.readCopySnapshot(copyLocalId);
     if (snapshot == null) {
@@ -346,24 +369,42 @@ class AppState extends ChangeNotifier {
     }
 
     final normalizedCurrent = (snapshot.location ?? '').trim();
-    final normalizedNext = (location ?? '').trim();
-    if (normalizedCurrent == normalizedNext) {
+    final normalizedCurrentType = normalizeLocationType(snapshot.locationType);
+    final normalizedCurrentName = (snapshot.locationName ?? '').trim();
+    final normalizedNext = parseLocation(
+      location: location,
+      locationType: locationType,
+      locationName: locationName,
+    );
+
+    final normalizedNextValue = (normalizedNext.location ?? '').trim();
+    final normalizedNextType = normalizeLocationType(normalizedNext.locationType);
+    final normalizedNextName = (normalizedNext.locationName ?? '').trim();
+
+    if (normalizedCurrent == normalizedNextValue &&
+        normalizedCurrentType == normalizedNextType &&
+        normalizedCurrentName == normalizedNextName) {
       return;
     }
 
     await _repository.updateCopyLocation(
       copyLocalId: copyLocalId,
-      location: normalizedNext.isEmpty ? null : normalizedNext,
+      location: normalizedNextValue.isEmpty ? null : normalizedNextValue,
+      locationType: normalizedNextType,
+      locationName: normalizedNextName.isEmpty ? null : normalizedNextName,
     );
 
     _pushInventoryAction(
       _InventoryAction(
-        label: normalizedNext.isEmpty
-            ? 'clear shelf/location'
-            : 'update shelf/location',
+        label: normalizedNextValue.isEmpty
+            ? 'clear location'
+            : 'update location',
         undo: () => _repository.updateCopyLocation(
           copyLocalId: copyLocalId,
           location: normalizedCurrent.isEmpty ? null : normalizedCurrent,
+          locationType: normalizedCurrentType,
+          locationName:
+              normalizedCurrentName.isEmpty ? null : normalizedCurrentName,
         ),
       ),
     );

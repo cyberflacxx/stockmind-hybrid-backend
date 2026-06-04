@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { parseLocation } from '@/lib/location';
 import { createAdminClient } from '@/lib/server/supabase-admin';
 import { ensureReferenceName } from '@/lib/server/reference-data';
 import {
@@ -18,6 +19,8 @@ interface SingleAddPayload {
   edition?: string | null;
   list_price?: number | string | null;
   location?: string | null;
+  location_type?: string | null;
+  location_name?: string | null;
 }
 
 export const runtime = 'nodejs';
@@ -44,7 +47,11 @@ export async function POST(req: NextRequest) {
         : Number.isFinite(numericListPrice) && numericListPrice >= 0
           ? Math.round(numericListPrice * 100) / 100
           : null;
-    const location = normalizeOptionalText(payload.location, 120);
+    const parsedLocation = parseLocation({
+      location: normalizeOptionalText(payload.location, 120),
+      locationType: normalizeOptionalText(payload.location_type, 40),
+      locationName: normalizeOptionalText(payload.location_name, 120),
+    });
 
     if (!epc || !title) {
       return NextResponse.json({ error: 'EPC and title are required.' }, { status: 400 });
@@ -56,6 +63,7 @@ export async function POST(req: NextRequest) {
       .from('book_copies')
       .select('id')
       .eq('epc_tag', epc)
+      .is('deleted_at', null)
       .maybeSingle();
 
     if (duplicateError) {
@@ -63,6 +71,23 @@ export async function POST(req: NextRequest) {
     }
     if (duplicate) {
       return NextResponse.json({ error: 'This EPC tag already exists.' }, { status: 409 });
+    }
+
+    const { data: duplicateBox, error: duplicateBoxError } = await supabase
+      .from('book_boxes')
+      .select('id')
+      .eq('epc_tag', epc)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (duplicateBoxError) {
+      return NextResponse.json({ error: duplicateBoxError.message }, { status: 500 });
+    }
+    if (duplicateBox) {
+      return NextResponse.json(
+        { error: 'This EPC tag already exists as a tagged box.' },
+        { status: 409 }
+      );
     }
 
     const { data: existingBook } = await supabase
@@ -106,7 +131,7 @@ export async function POST(req: NextRequest) {
       .insert({
         book_id: bookId,
         epc_tag: epc,
-        location,
+        location: parsedLocation.location,
         status: 'in_stock',
         date_added: now,
         updated_at: now,
@@ -121,7 +146,11 @@ export async function POST(req: NextRequest) {
 
     await Promise.all([
       ensureReferenceName('inventory_categories', category),
-      ensureReferenceName('inventory_locations', location),
+      ensureReferenceName(
+        'inventory_locations',
+        parsedLocation.locationName,
+        parsedLocation.locationType
+      ),
     ]);
 
     return NextResponse.json({

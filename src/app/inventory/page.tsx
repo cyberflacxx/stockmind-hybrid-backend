@@ -144,17 +144,17 @@ export default function InventoryPage() {
   }, [items.length, page, total]);
 
   const pageSummary = useMemo(() => {
-    const assignedShelfNames = new Set(
+    const assignedLocationNames = new Set(
       items
         .map((item) => item.location?.trim())
         .filter((value): value is string => Boolean(value))
         .map((value) => value.toLowerCase())
     );
-    const shelved = assignedShelfNames.size;
-    const unshelved = items.filter((item) => !item.location?.trim()).length;
+    const located = assignedLocationNames.size;
+    const unassigned = items.filter((item) => !item.location?.trim()).length;
     const inStock = items.filter((item) => item.status === 'in_stock').length;
     const activeTitles = new Set(items.map((item) => item.book?.id).filter(Boolean)).size;
-    return { shelved, unshelved, inStock, activeTitles };
+    return { located, unassigned, inStock, activeTitles };
   }, [items]);
 
   return (
@@ -168,10 +168,10 @@ export default function InventoryPage() {
                 <BookOpen size={14} />
                 Inventory Control
               </div>
-              <h1 className="mt-4 text-3xl font-bold tracking-tight text-[#1f2937]">Live inventory table with shelf visibility.</h1>
+              <h1 className="mt-4 text-3xl font-bold tracking-tight text-[#1f2937]">Live inventory table with structured location visibility.</h1>
               <p className="mt-3 text-sm leading-6 text-[#6b7280] sm:text-base">
-                This page mirrors the mobile inventory workflow. When shelves or locations are assigned during tagging on
-                the app, the table below refreshes automatically and shows the updated shelf against the same ISBN and EPC.
+                This page mirrors the mobile inventory workflow. When locations are assigned during tagging on
+                the app, the table below refreshes automatically and shows the updated location against the same ISBN and EPC.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:w-[360px]">
@@ -202,8 +202,8 @@ export default function InventoryPage() {
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[
             { label: 'Filtered records', value: total, hint: rangeText },
-            { label: 'Shelves assigned', value: pageSummary.shelved, hint: 'Unique visible shelf/location names' },
-            { label: 'Awaiting shelf', value: pageSummary.unshelved, hint: 'Visible rows without location assignment' },
+            { label: 'Locations assigned', value: pageSummary.located, hint: 'Unique visible location names' },
+            { label: 'Awaiting location', value: pageSummary.unassigned, hint: 'Visible rows without location assignment' },
             { label: 'Titles visible', value: pageSummary.activeTitles, hint: `${pageSummary.inStock} visible rows currently in stock` },
           ].map((card) => (
             <div key={card.label} className="rk-card p-5">
@@ -265,7 +265,7 @@ export default function InventoryPage() {
                 onChange={(event) => setFilterWithReset(setLocation, event.target.value)}
                 className="rk-input appearance-none w-full px-3 py-2.5 pr-8 text-sm"
               >
-                <option value="">All shelves</option>
+                <option value="">All locations</option>
                 {locations.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -281,7 +281,7 @@ export default function InventoryPage() {
           <div className="rk-card p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Tagged boxes</p>
             <div className="mt-3 text-3xl font-bold text-[#1f2937]">{loading ? '...' : boxTotal}</div>
-            <p className="mt-2 text-sm text-[#6b7280]">Box EPC tags linked to titles and shelves from mobile bulk box tagging.</p>
+            <p className="mt-2 text-sm text-[#6b7280]">Box EPC tags linked to titles and locations from mobile bulk box tagging.</p>
           </div>
           <div className="rk-card p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9f1027]">Books inside boxes</p>
@@ -294,11 +294,11 @@ export default function InventoryPage() {
           <div className="flex items-center justify-between gap-3 border-b border-[#f3c6cc] px-5 py-4">
             <div>
               <h2 className="text-lg font-semibold text-[#1f2937]">Inventory records</h2>
-              <p className="text-sm text-[#6b7280]">Each row keeps the linked title, ISBN, assigned shelf, and current status.</p>
+              <p className="text-sm text-[#6b7280]">Each row keeps the linked title, ISBN, assigned location, and current status.</p>
             </div>
             <div className="inline-flex items-center gap-2 rounded-full bg-[#fff0f2] px-3 py-1 text-xs font-semibold text-[#9f1027]">
               <MapPin size={13} />
-              Shelf-aware feed
+              Location-aware feed
             </div>
           </div>
 
@@ -306,7 +306,7 @@ export default function InventoryPage() {
             <table className="w-full min-w-[980px] text-sm">
               <thead className="bg-[#fff8f9]">
                 <tr className="border-b border-[#f3c6cc]">
-                  {['Title', 'ISBN', 'Category', 'Shelf', 'EPC', 'Status', 'Updated'].map((header) => (
+                  {['Title', 'ISBN', 'Category', 'Location', 'Packaging', 'EPC', 'Status', 'Updated'].map((header) => (
                     <th
                       key={header}
                       className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]"
@@ -320,7 +320,7 @@ export default function InventoryPage() {
                 {loading ? (
                   Array.from({ length: 6 }).map((_, rowIndex) => (
                     <tr key={rowIndex} className="border-b border-[#fdf0f2]">
-                      {Array.from({ length: 7 }).map((__, cellIndex) => (
+                      {Array.from({ length: 8 }).map((__, cellIndex) => (
                         <td key={cellIndex} className="px-4 py-4">
                           <div className="h-3.5 w-20 rounded bg-[#f7d8dd] animate-pulse" />
                         </td>
@@ -329,7 +329,7 @@ export default function InventoryPage() {
                   ))
                 ) : items.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-16 text-center text-sm text-[#6b7280]">
+                    <td colSpan={8} className="px-4 py-16 text-center text-sm text-[#6b7280]">
                       No inventory records for the current filters.
                     </td>
                   </tr>
@@ -347,6 +347,11 @@ export default function InventoryPage() {
                       <td className="px-4 py-4 align-top">
                         <span className="inline-flex rounded-full bg-[#fff0f2] px-2.5 py-1 text-xs font-semibold text-[#9f1027]">
                           {item.location?.trim() || 'Unassigned'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <span className="inline-flex rounded-full bg-[#eff6ff] px-2.5 py-1 text-xs font-semibold text-[#1d4ed8]">
+                          Single Copy
                         </span>
                       </td>
                       <td className="px-4 py-4 align-top">
@@ -393,7 +398,7 @@ export default function InventoryPage() {
           <div className="flex items-center justify-between gap-3 border-b border-[#f3c6cc] px-5 py-4">
             <div>
               <h2 className="text-lg font-semibold text-[#1f2937]">Tagged box records</h2>
-              <p className="text-sm text-[#6b7280]">Bulk box tags created in the mobile app appear here with their recorded title, quantity, and shelf.</p>
+              <p className="text-sm text-[#6b7280]">Bulk box tags created in the mobile app appear here with their recorded title, quantity, and location.</p>
             </div>
             <div className="inline-flex items-center gap-2 rounded-full bg-[#fff0f2] px-3 py-1 text-xs font-semibold text-[#9f1027]">
               <BookOpen size={13} />
@@ -405,7 +410,7 @@ export default function InventoryPage() {
             <table className="w-full min-w-[980px] text-sm">
               <thead className="bg-[#fff8f9]">
                 <tr className="border-b border-[#f3c6cc]">
-                  {['Title', 'ISBN', 'Category', 'Shelf', 'Box EPC', 'Quantity', 'Updated'].map((header) => (
+                  {['Title', 'ISBN', 'Category', 'Location', 'Packaging', 'Box EPC', 'Quantity', 'Updated'].map((header) => (
                     <th
                       key={header}
                       className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]"
@@ -419,7 +424,7 @@ export default function InventoryPage() {
                 {loading ? (
                   Array.from({ length: 4 }).map((_, rowIndex) => (
                     <tr key={rowIndex} className="border-b border-[#fdf0f2]">
-                      {Array.from({ length: 7 }).map((__, cellIndex) => (
+                      {Array.from({ length: 8 }).map((__, cellIndex) => (
                         <td key={cellIndex} className="px-4 py-4">
                           <div className="h-3.5 w-20 rounded bg-[#f7d8dd] animate-pulse" />
                         </td>
@@ -428,7 +433,7 @@ export default function InventoryPage() {
                   ))
                 ) : boxItems.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-16 text-center text-sm text-[#6b7280]">
+                    <td colSpan={8} className="px-4 py-16 text-center text-sm text-[#6b7280]">
                       No tagged boxes for the current filters.
                     </td>
                   </tr>
@@ -443,6 +448,11 @@ export default function InventoryPage() {
                       <td className="px-4 py-4 align-top">
                         <span className="inline-flex rounded-full bg-[#fff0f2] px-2.5 py-1 text-xs font-semibold text-[#9f1027]">
                           {item.location?.trim() || 'Unassigned'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <span className="inline-flex rounded-full bg-[#fef3c7] px-2.5 py-1 text-xs font-semibold text-[#92400e]">
+                          In Box
                         </span>
                       </td>
                       <td className="px-4 py-4 align-top">

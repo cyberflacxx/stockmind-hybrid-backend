@@ -8,6 +8,7 @@ import { AlertCircle, Edit3, MapPin, RefreshCw, Save, Settings, Tag, Trash2, X }
 import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 import { useReferenceData } from '@/hooks/useReferenceData';
+import { locationTypeLabel } from '@/lib/location';
 import { CategoryRecord, LocationRecord } from '@/types';
 
 type EditableRecord = CategoryRecord | LocationRecord;
@@ -148,11 +149,16 @@ function SectionCard({
             <span>No items yet. Add one below.</span>
           </div>
         ) : (
-          items.map((item) => (
-            <div
-              key={item.id}
-              className="border border-[#f3c6cc] rounded-lg bg-white px-3 py-2.5 flex items-center gap-3"
-            >
+          items.map((item) => {
+            const displayName =
+              'location_type' in item
+                ? `${locationTypeLabel(item.location_type)}: ${item.name}`
+                : item.name;
+            return (
+              <div
+                key={item.id}
+                className="border border-[#f3c6cc] rounded-lg bg-white px-3 py-2.5 flex items-center gap-3"
+              >
               {editingId === item.id ? (
                 <input
                   type="text"
@@ -162,7 +168,7 @@ function SectionCard({
                 />
               ) : (
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-[#1f2937] truncate">{item.name}</div>
+                  <div className="text-sm text-[#1f2937] truncate">{displayName}</div>
                   <div className="text-[11px] text-[#6b7280]">
                     Linked inventory: <span className="text-[#9f1027]">{item.usage_count}</span>
                   </div>
@@ -214,8 +220,9 @@ function SectionCard({
                   </button>
                 </div>
               )}
-            </div>
-          ))
+              </div>
+            );
+          })
         )}
       </div>
 
@@ -271,7 +278,16 @@ export default function SettingsPage() {
     [categories]
   );
   const locationItems = useMemo(
-    () => [...locations].sort((a, b) => a.name.localeCompare(b.name)),
+    () =>
+      [...locations].sort((a, b) => {
+        const byType = locationTypeLabel(a.location_type).localeCompare(
+          locationTypeLabel(b.location_type)
+        );
+        if (byType !== 0) {
+          return byType;
+        }
+        return a.name.localeCompare(b.name);
+      }),
     [locations]
   );
 
@@ -287,7 +303,7 @@ export default function SettingsPage() {
             <div>
               <h1 className="text-xl font-bold text-[#1f2937]">Reference Settings</h1>
               <p className="text-sm text-[#6b7280] mt-0.5">
-                Manage categories and shelf/location dictionaries used throughout inventory workflows.
+                Manage categories and location dictionaries used throughout inventory workflows.
               </p>
             </div>
           </div>
@@ -321,11 +337,11 @@ export default function SettingsPage() {
             loading={loading}
           />
           <SectionCard
-            title="Shelf / Locations"
+            title="Locations"
             icon={<MapPin size={15} className="text-[#c8102e]" />}
-            description="Used for shelf assignment, location filters, and inventory browsing."
+            description="Used for location assignment, location filters, and inventory browsing."
             items={locationItems}
-            creatingLabel="Add location, e.g. Shelf A3"
+            creatingLabel="Add location, e.g. Warehouse: Main Warehouse"
             onCreate={addLocation}
             onRename={updateLocation}
             onDeleteSoft={(id) => removeLocation(id, { mode: 'soft' })}

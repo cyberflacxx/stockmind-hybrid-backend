@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { locationTypeLabel, normalizeLocationType } from '@/lib/location';
 import { CategoryRecord, LocationRecord } from '@/types';
 
 interface DeleteOptions {
@@ -18,6 +19,18 @@ interface ReferenceApiResponse<T> {
 
 async function parseJson<T>(res: Response): Promise<ReferenceApiResponse<T>> {
   return (await res.json().catch(() => ({}))) as ReferenceApiResponse<T>;
+}
+
+function sortLocations(list: LocationRecord[]): LocationRecord[] {
+  return [...list].sort((a, b) => {
+    const aType = locationTypeLabel(a.location_type).toLowerCase();
+    const bType = locationTypeLabel(b.location_type).toLowerCase();
+    const byType = aType.localeCompare(bType);
+    if (byType !== 0) {
+      return byType;
+    }
+    return a.name.localeCompare(b.name);
+  });
 }
 
 export function useReferenceData() {
@@ -48,7 +61,11 @@ export function useReferenceData() {
       }
 
       setCategories((categoriesJson.items ?? []).filter((item) => item.deleted_at === null));
-      setLocations((locationsJson.items ?? []).filter((item) => item.deleted_at === null));
+      setLocations(
+        sortLocations(
+          (locationsJson.items ?? []).filter((item) => item.deleted_at === null)
+        )
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load reference data.';
       setError(message);
@@ -126,46 +143,47 @@ export function useReferenceData() {
     return true;
   }, []);
 
-  const addLocation = useCallback(async (name: string) => {
+  const addLocation = useCallback(async (name: string, locationType?: string) => {
     const trimmed = name.trim();
     if (!trimmed) {
       throw new Error('Location name is required.');
     }
+    const normalizedType = normalizeLocationType(locationType) ?? 'shelf';
     const res = await fetch('/api/reference/locations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: trimmed }),
+      body: JSON.stringify({ name: trimmed, location_type: normalizedType }),
     });
     const json = await parseJson<LocationRecord>(res);
     if (!res.ok) {
       throw new Error(json.error ?? 'Failed to create location.');
     }
     if (json.item) {
-      setLocations((prev) => [...prev, json.item!].sort((a, b) => a.name.localeCompare(b.name)));
+      setLocations((prev) => sortLocations([...prev, json.item!]));
     }
     return json.item;
   }, []);
 
-  const updateLocation = useCallback(async (id: string, name: string) => {
+  const updateLocation = useCallback(async (id: string, name: string, locationType?: string) => {
     const trimmed = name.trim();
     if (!trimmed) {
       throw new Error('Location name is required.');
     }
+    const normalizedType = normalizeLocationType(locationType);
     const res = await fetch(`/api/reference/locations/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: trimmed }),
+      body: JSON.stringify({
+        name: trimmed,
+        ...(normalizedType ? { location_type: normalizedType } : {}),
+      }),
     });
     const json = await parseJson<LocationRecord>(res);
     if (!res.ok) {
       throw new Error(json.error ?? 'Failed to update location.');
     }
     if (json.item) {
-      setLocations((prev) =>
-        prev
-          .map((item) => (item.id === id ? json.item! : item))
-          .sort((a, b) => a.name.localeCompare(b.name))
-      );
+      setLocations((prev) => sortLocations(prev.map((item) => (item.id === id ? json.item! : item))));
     }
     return json.item;
   }, []);
@@ -193,7 +211,8 @@ export function useReferenceData() {
     [categories]
   );
   const locationOptions = useMemo(
-    () => locations.map((item) => item.name).sort((a, b) => a.localeCompare(b)),
+    () =>
+      locations.map((item) => `${locationTypeLabel(item.location_type)}: ${item.name}`),
     [locations]
   );
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { parseLocation } from '@/lib/location';
 import { createAdminClient } from '@/lib/server/supabase-admin';
 
 export const runtime = 'nodejs';
@@ -21,6 +22,31 @@ function parsePositiveInt(value: string | null, fallback: number): number {
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function normalizeKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function locationMatchesFilter(args: {
+  filter: string;
+  location: string | null;
+  locationType: string | null;
+  locationName: string | null;
+}): boolean {
+  if (!args.filter) {
+    return true;
+  }
+  const filter = normalizeKey(args.filter);
+  if (!filter) {
+    return true;
+  }
+  const candidates = [
+    args.location ?? '',
+    args.locationName ?? '',
+    args.locationType ?? '',
+  ].map((value) => normalizeKey(value));
+  return candidates.some((candidate) => candidate === filter || candidate.includes(filter));
 }
 
 export async function GET(req: NextRequest) {
@@ -65,11 +91,16 @@ export async function GET(req: NextRequest) {
 
     const rows = (data ?? []).map((row) => {
       const master = Array.isArray(row.books_master) ? row.books_master[0] : row.books_master;
+      const parsedLocation = parseLocation({
+        location: row.location,
+      });
       return {
         id: row.id,
         book_id: row.book_id,
         epc_tag: row.epc_tag,
-        location: row.location,
+        location: parsedLocation.location,
+        location_type: parsedLocation.locationType,
+        location_name: parsedLocation.locationName,
         status: row.status,
         date_added: row.date_added,
         updated_at: row.updated_at,
@@ -91,12 +122,17 @@ export async function GET(req: NextRequest) {
 
     const boxRows = (boxData ?? []).map((row) => {
       const master = Array.isArray(row.books_master) ? row.books_master[0] : row.books_master;
+      const parsedLocation = parseLocation({
+        location: row.location,
+      });
       return {
         id: row.id,
         book_id: row.book_id,
         epc_tag: row.epc_tag,
         quantity: row.quantity,
-        location: row.location,
+        location: parsedLocation.location,
+        location_type: parsedLocation.locationType,
+        location_name: parsedLocation.locationName,
         created_at: row.created_at,
         updated_at: row.updated_at,
         row_version: row.row_version,
@@ -126,8 +162,14 @@ export async function GET(req: NextRequest) {
         return false;
       }
 
-      const rowLocation = asString(row.location).trim().toLowerCase();
-      if (location && rowLocation !== location) {
+      if (
+        !locationMatchesFilter({
+          filter: location,
+          location: asString(row.location),
+          locationType: asString(row.location_type),
+          locationName: asString(row.location_name),
+        })
+      ) {
         return false;
       }
 
@@ -138,6 +180,8 @@ export async function GET(req: NextRequest) {
       const haystack = [
         asString(row.epc_tag),
         asString(row.location),
+        asString(row.location_type),
+        asString(row.location_name),
         asString(row.book?.title),
         asString(row.book?.isbn),
         asString(row.book?.category),
@@ -161,8 +205,14 @@ export async function GET(req: NextRequest) {
         return false;
       }
 
-      const rowLocation = asString(row.location).trim().toLowerCase();
-      if (location && rowLocation !== location) {
+      if (
+        !locationMatchesFilter({
+          filter: location,
+          location: asString(row.location),
+          locationType: asString(row.location_type),
+          locationName: asString(row.location_name),
+        })
+      ) {
         return false;
       }
 
@@ -173,6 +223,8 @@ export async function GET(req: NextRequest) {
       const haystack = [
         asString(row.epc_tag),
         asString(row.location),
+        asString(row.location_type),
+        asString(row.location_name),
         asString(row.book?.title),
         asString(row.book?.isbn),
         asString(row.book?.category),

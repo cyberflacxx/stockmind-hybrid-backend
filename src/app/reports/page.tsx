@@ -240,7 +240,7 @@ export default function ReportsPage() {
               </div>
               <h1 className="mt-4 text-3xl font-bold tracking-tight text-[#1f2937]">Operational reporting for the same live StockMind data.</h1>
               <p className="mt-3 text-sm leading-6 text-[#6b7280] sm:text-base">
-                Review book movement, shelf-level inventory, recent transactions, and export-ready reports from the same
+                Review book movement, location-level inventory, recent transactions, and export-ready reports from the same
                 account system and shared database used by the mobile app.
               </p>
             </div>
@@ -410,13 +410,13 @@ export default function ReportsPage() {
             <section className="rk-surface rounded-[28px] overflow-hidden">
               <div className="border-b border-[#f3c6cc] px-5 py-4">
                 <h2 className="text-lg font-semibold text-[#1f2937]">Sales transactions</h2>
-                <p className="text-sm text-[#6b7280]">Shared sale records with exact timestamps, titles, shelves, and EPC values.</p>
+                <p className="text-sm text-[#6b7280]">Shared sale records with exact timestamps, titles, locations, and EPC values.</p>
               </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead className="bg-[#fff8f9]">
                     <tr className="border-b border-[#f3c6cc]">
-                      {['Date and time', 'Title', 'ISBN', 'Category', 'Shelf', 'EPC', 'Action'].map((header) => (
+                      {['Date and time', 'Title', 'ISBN', 'Category', 'Location', 'EPC', 'Action'].map((header) => (
                         <th key={header} className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">
                           {header}
                         </th>
@@ -458,13 +458,13 @@ export default function ReportsPage() {
           <section className="rk-surface rounded-[28px] overflow-hidden">
             <div className="border-b border-[#f3c6cc] px-5 py-4">
               <h2 className="text-lg font-semibold text-[#1f2937]">Inventory report</h2>
-              <p className="text-sm text-[#6b7280]">Live inventory rows with linked title metadata, shelf assignment, and stock status.</p>
+              <p className="text-sm text-[#6b7280]">Live inventory rows with linked title metadata, location assignment, and stock status.</p>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="bg-[#fff8f9]">
                   <tr className="border-b border-[#f3c6cc]">
-                    {['Title', 'ISBN', 'Category', 'Shelf', 'EPC', 'Status', 'Updated'].map((header) => (
+                    {['Title', 'ISBN', 'Category', 'Location', 'EPC', 'Status', 'Updated'].map((header) => (
                       <th key={header} className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9f1027]">
                         {header}
                       </th>

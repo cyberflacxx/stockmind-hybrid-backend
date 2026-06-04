@@ -213,7 +213,7 @@ export default function StockCountPage() {
                 <label className="text-xs text-[#555] font-medium block mb-1.5">Session label (optional)</label>
                 <input
                   type="text"
-                  placeholder="e.g. Shelf A1 audit, Box 3 countâ€¦"
+                  placeholder="e.g. Main Warehouse audit, Box 3 count..."
                   value={sessionName}
                   onChange={(e) => setSessionName(e.target.value)}
                   className="w-full bg-[#161616] border border-[#2a2a2a] rounded-lg px-3 py-2 text-sm text-white placeholder-[#444] focus:outline-none focus:border-[#555] transition-colors"
